@@ -1,0 +1,10 @@
+/agentgate
+*.db
+*.db-wal
+*.db-shm
+/dist/
+.env
+awsgw.yaml
+!example.awsgw.yaml
+coverage.out
+*:Zone.Identifier

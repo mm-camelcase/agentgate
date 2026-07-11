@@ -1,0 +1,10 @@
+{
+  "permissions": {
+    "deny": [
+      "Bash(aws *)",
+      "Bash(aws)",
+      "Read(~/.aws/**)",
+      "Read(.env)"
+    ]
+  }
+}

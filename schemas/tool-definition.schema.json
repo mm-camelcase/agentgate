@@ -1,0 +1,59 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "awsgw/tool-definition",
+  "title": "awsgw tool definition (YAML files in tools/, one tool per file)",
+  "type": "object",
+  "required": ["tool", "version", "title", "risk_class", "input_schema", "bindings", "constraints"],
+  "additionalProperties": false,
+  "properties": {
+    "tool": {
+      "type": "string",
+      "pattern": "^[a-z0-9]+(\\.[a-z0-9_]+)+$",
+      "description": "dot-separated name, e.g. ec2.describe_instances"
+    },
+    "version": { "type": "integer", "minimum": 1 },
+    "title": { "type": "string", "maxLength": 120 },
+    "description": { "type": "string", "maxLength": 2000 },
+    "risk_class": { "enum": ["read_only", "mutating", "privileged", "destructive"] },
+    "input_schema": {
+      "type": "object",
+      "description": "JSON Schema draft 2020-12 for tool arguments. Gateway MUST set additionalProperties:false if absent."
+    },
+    "output_policy": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "max_bytes": { "type": "integer", "minimum": 1024, "default": 262144 },
+        "redact_json_paths": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "bindings": {
+      "type": "object",
+      "minProperties": 1,
+      "properties": {
+        "aws": {
+          "type": "object",
+          "required": ["operation", "permissions"],
+          "additionalProperties": false,
+          "properties": {
+            "operation": { "type": "string", "description": "service.Action, e.g. ec2.DescribeInstances" },
+            "permissions": {
+              "type": "array", "minItems": 1,
+              "items": { "type": "string", "pattern": "^[a-z0-9-]+:[A-Za-z0-9*]+$" }
+            },
+            "resource_arns": { "type": "array", "items": { "type": "string" }, "default": ["*"] }
+          }
+        }
+      }
+    },
+    "constraints": {
+      "type": "object",
+      "required": ["timeout_seconds"],
+      "additionalProperties": false,
+      "properties": {
+        "timeout_seconds": { "type": "integer", "minimum": 1, "maximum": 300 },
+        "rate_per_session_per_min": { "type": "integer", "minimum": 1, "default": 60 }
+      }
+    }
+  }
+}
