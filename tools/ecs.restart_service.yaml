@@ -1,0 +1,38 @@
+tool: ecs.restart_service
+version: 1
+title: Restart ECS service
+description: Force a new deployment for an ECS service.
+risk_class: mutating
+input_schema:
+  type: object
+  required:
+    - account
+    - region
+    - cluster
+    - service
+  properties:
+    account:
+      type: string
+      pattern: "^[0-9]{12}$"
+    region:
+      type: string
+      pattern: "^[a-z]{2}-[a-z]+-[0-9]$"
+    cluster:
+      type: string
+      minLength: 1
+      maxLength: 255
+    service:
+      type: string
+      minLength: 1
+      maxLength: 255
+bindings:
+  aws:
+    operation: ecs.UpdateService
+    permissions:
+      - ecs:UpdateService
+      - ecs:DescribeServices
+    resource_arns:
+      - "*"
+constraints:
+  timeout_seconds: 60
+  rate_per_session_per_min: 10

@@ -14,11 +14,15 @@ import (
 	"syscall"
 	"time"
 
+	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/spf13/cobra"
 
 	"github.com/mm-camelcase/agentgate/internal/audit"
+	"github.com/mm-camelcase/agentgate/internal/catalog"
 	"github.com/mm-camelcase/agentgate/internal/config"
 	"github.com/mm-camelcase/agentgate/internal/core"
+	gatewaymcp "github.com/mm-camelcase/agentgate/internal/mcp"
+	"github.com/mm-camelcase/agentgate/internal/policy/stub"
 	"github.com/mm-camelcase/agentgate/internal/store/sqlite"
 )
 
@@ -61,7 +65,8 @@ func rootCommand() *cobra.Command {
 }
 
 func serveCommand() *cobra.Command {
-	return &cobra.Command{
+	var stdio bool
+	cmd := &cobra.Command{
 		Use:   "serve",
 		Short: "start the gateway server",
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -82,7 +87,23 @@ func serveCommand() *cobra.Command {
 
 			waitCtx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
 			defer stop()
-			<-waitCtx.Done()
+
+			if stdio {
+				cat, err := loadCatalog(ctx, rt)
+				if err != nil {
+					return err
+				}
+				engine := stub.New(rt.cfg.M2Allowlist)
+				server, err := gatewaymcp.NewServer(rt.cfg, cat, engine, rt.auditor, core.RealClock{})
+				if err != nil {
+					return err
+				}
+				if err := server.Run(waitCtx, &sdkmcp.StdioTransport{}); err != nil && !errors.Is(err, context.Canceled) {
+					return err
+				}
+			} else {
+				<-waitCtx.Done()
+			}
 
 			stopCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
@@ -96,6 +117,8 @@ func serveCommand() *cobra.Command {
 			return nil
 		},
 	}
+	cmd.Flags().BoolVar(&stdio, "stdio", false, "serve MCP over stdio")
+	return cmd
 }
 
 func auditCommand() *cobra.Command {
@@ -232,6 +255,29 @@ func openRuntime(ctx context.Context) (*runtimeEnv, error) {
 		auditor: audit.NewAuditor(store, core.RealClock{}),
 		logger:  logger,
 	}, nil
+}
+
+func loadCatalog(ctx context.Context, rt *runtimeEnv) (*catalog.Catalog, error) {
+	cat, err := catalog.New()
+	if err != nil {
+		return nil, err
+	}
+	if err := cat.Load(rt.cfg.ToolsDir); err != nil {
+		return nil, err
+	}
+	if _, err := rt.auditor.Record(ctx, core.AuditEvent{
+		EventType: "CATALOG_LOADED",
+		ActorKind: core.ActorKindSystem,
+		ActorID:   "awsgw",
+		Subject:   map[string]any{},
+		Payload: map[string]any{
+			"tool_count":     len(cat.Tools()),
+			"catalog_digest": cat.Digest(),
+		},
+	}); err != nil {
+		return nil, err
+	}
+	return cat, nil
 }
 
 func parseLogLevel(level string) slog.Leveler {

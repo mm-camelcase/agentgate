@@ -1,0 +1,572 @@
+package mcp
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/json"
+	"fmt"
+	"io"
+	"sync"
+	"time"
+
+	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/oklog/ulid/v2"
+
+	"github.com/mm-camelcase/agentgate/internal/audit"
+	"github.com/mm-camelcase/agentgate/internal/config"
+	"github.com/mm-camelcase/agentgate/internal/core"
+)
+
+type Server struct {
+	cfg     config.Config
+	catalog core.Catalog
+	policy  core.PolicyEngine
+	auditor *audit.Auditor
+	clock   core.Clock
+
+	server *sdk.Server
+
+	mu             sync.Mutex
+	entropy        io.Reader
+	sessionOpened  map[string]time.Time
+	sessionLimiter map[string]*rateCounter
+}
+
+type Session struct {
+	inner *sdk.ServerSession
+	close func(context.Context) error
+}
+
+type rateCounter struct {
+	window time.Time
+	count  int
+}
+
+func NewServer(cfg config.Config, catalog core.Catalog, policy core.PolicyEngine, auditor *audit.Auditor, clock core.Clock) (*Server, error) {
+	g := &Server{
+		cfg:            cfg,
+		catalog:        catalog,
+		policy:         policy,
+		auditor:        auditor,
+		clock:          clock,
+		entropy:        ulid.Monotonic(rand.Reader, 0),
+		sessionOpened:  map[string]time.Time{},
+		sessionLimiter: map[string]*rateCounter{},
+	}
+
+	s := sdk.NewServer(&sdk.Implementation{Name: "agentgate", Version: "dev"}, &sdk.ServerOptions{
+		InitializedHandler: g.initialized,
+	})
+	s.AddReceivingMiddleware(g.receivingMiddleware())
+	for _, tool := range highestTools(catalog.Tools()) {
+		def := tool
+		s.AddTool(&sdk.Tool{
+			Name:        def.Tool,
+			Title:       def.Title,
+			Description: def.Description,
+			InputSchema: def.InputSchema,
+		}, g.toolHandler(def))
+	}
+	g.server = s
+	return g, nil
+}
+
+func (g *Server) Connect(ctx context.Context, transport sdk.Transport) (*Session, error) {
+	sessionID, err := g.newULID()
+	if err != nil {
+		return nil, err
+	}
+
+	ss, err := g.server.Connect(ctx, &sessionTransport{delegate: transport, sessionID: sessionID}, nil)
+	if err != nil {
+		return nil, err
+	}
+
+	var once sync.Once
+	recordClose := func(ctx context.Context) error {
+		var recordErr error
+		once.Do(func() {
+			recordErr = g.recordSessionClosed(ctx, sessionID)
+		})
+		return recordErr
+	}
+	return &Session{
+		inner: ss,
+		close: func(ctx context.Context) error {
+			err := ss.Close()
+			if recordErr := recordClose(ctx); recordErr != nil && err == nil {
+				err = recordErr
+			}
+			return err
+		},
+	}, nil
+}
+
+func (g *Server) Run(ctx context.Context, transport sdk.Transport) error {
+	session, err := g.Connect(ctx, transport)
+	if err != nil {
+		return err
+	}
+
+	done := make(chan error, 1)
+	go func() {
+		done <- session.Wait(context.Background())
+	}()
+
+	select {
+	case <-ctx.Done():
+		if err := session.Close(context.Background()); err != nil {
+			return err
+		}
+		<-done
+		return ctx.Err()
+	case err := <-done:
+		return err
+	}
+}
+
+func (s *Session) Close(ctx context.Context) error {
+	return s.close(ctx)
+}
+
+func (s *Session) Wait(ctx context.Context) error {
+	err := s.inner.Wait()
+	if recordErr := s.close(ctx); recordErr != nil && err == nil {
+		err = recordErr
+	}
+	return err
+}
+
+func (s *Session) ID() string {
+	return s.inner.ID()
+}
+
+func (g *Server) initialized(ctx context.Context, req *sdk.InitializedRequest) {
+	sessionID := req.Session.ID()
+	openedAt := g.clock.Now().UTC()
+	g.mu.Lock()
+	g.sessionOpened[sessionID] = openedAt
+	g.mu.Unlock()
+
+	_, err := g.auditor.Record(ctx, core.AuditEvent{
+		EventType: "SESSION_OPENED",
+		SessionID: sessionID,
+		ActorKind: core.ActorKindAgent,
+		ActorID:   g.cfg.AgentID,
+		Subject: map[string]any{
+			"session_id": sessionID,
+		},
+		Payload: map[string]any{
+			"agent_id": g.cfg.AgentID,
+			"user_id":  g.cfg.UserID,
+		},
+	})
+	if err != nil {
+		_ = req.Session.Close()
+	}
+}
+
+func (g *Server) recordSessionClosed(ctx context.Context, sessionID string) error {
+	g.mu.Lock()
+	delete(g.sessionOpened, sessionID)
+	g.mu.Unlock()
+
+	_, err := g.auditor.Record(ctx, core.AuditEvent{
+		EventType: "SESSION_CLOSED",
+		SessionID: sessionID,
+		ActorKind: core.ActorKindAgent,
+		ActorID:   g.cfg.AgentID,
+		Subject: map[string]any{
+			"session_id": sessionID,
+		},
+		Payload: map[string]any{
+			"agent_id": g.cfg.AgentID,
+			"user_id":  g.cfg.UserID,
+		},
+	})
+	return err
+}
+
+func (g *Server) receivingMiddleware() sdk.Middleware {
+	return func(next sdk.MethodHandler) sdk.MethodHandler {
+		return func(ctx context.Context, method string, req sdk.Request) (sdk.Result, error) {
+			switch method {
+			case "tools/list":
+				return g.listTools(ctx, next, method, req)
+			case "tools/call":
+				params, _ := req.GetParams().(*sdk.CallToolParamsRaw)
+				if params != nil {
+					if _, ok := g.highestTool(params.Name); !ok {
+						return g.unknownTool(ctx, req.GetSession().ID(), params)
+					}
+				}
+			}
+			return next(ctx, method, req)
+		}
+	}
+}
+
+func (g *Server) listTools(ctx context.Context, next sdk.MethodHandler, method string, req sdk.Request) (sdk.Result, error) {
+	result, err := next(ctx, method, req)
+	if err != nil {
+		return nil, err
+	}
+	list, ok := result.(*sdk.ListToolsResult)
+	if !ok {
+		return result, nil
+	}
+
+	filtered := &sdk.ListToolsResult{Meta: list.Meta, NextCursor: list.NextCursor, Tools: []*sdk.Tool{}}
+	for _, tool := range list.Tools {
+		def, ok := g.highestTool(tool.Name)
+		if !ok {
+			continue
+		}
+		decision, err := g.policy.Evaluate(ctx, g.policyInput(req.GetSession().ID(), def, ""))
+		if err == nil && decision.Effect == core.DecisionAllow {
+			filtered.Tools = append(filtered.Tools, tool)
+		}
+	}
+	return filtered, nil
+}
+
+func (g *Server) toolHandler(tool core.ToolDef) sdk.ToolHandler {
+	return func(ctx context.Context, req *sdk.CallToolRequest) (*sdk.CallToolResult, error) {
+		start := g.clock.Now().UTC()
+		correlationID, err := g.newULID()
+		if err != nil {
+			return nil, err
+		}
+		rawArgs := req.Params.Arguments
+		if len(rawArgs) == 0 {
+			rawArgs = json.RawMessage(`{}`)
+		}
+		argsDigest, err := audit.PayloadDigestRaw(rawArgs)
+		if err != nil {
+			return g.toolError("invalid arguments"), nil
+		}
+
+		if err := g.recordRequestReceived(ctx, req.Session.ID(), correlationID, tool, rawArgs, argsDigest); err != nil {
+			return nil, err
+		}
+		if err := g.catalog.ValidateArgs(tool, rawArgs); err != nil {
+			if recordErr := g.recordSchemaRejected(ctx, req.Session.ID(), correlationID, tool, err); recordErr != nil {
+				return nil, recordErr
+			}
+			return g.toolError(err.Error()), nil
+		}
+		if !g.allowRate(req.Session.ID(), tool) {
+			decision := core.Decision{
+				Effect:           core.DecisionDeny,
+				ReasonClass:      "not_permitted",
+				PolicyBundleHash: "stub",
+				ErrorClass:       "rate_limited",
+			}
+			if err := g.recordDecision(ctx, req.Session.ID(), correlationID, tool, decision); err != nil {
+				return nil, err
+			}
+			return g.toolError(decision.ReasonClass), nil
+		}
+
+		decision, err := g.policy.Evaluate(ctx, g.policyInput(req.Session.ID(), tool, argsDigest))
+		if err != nil {
+			decision = core.Decision{
+				Effect:           core.DecisionDeny,
+				ReasonClass:      "guardrail",
+				PolicyBundleHash: "stub",
+				ErrorClass:       "policy_error",
+			}
+		}
+		if err := g.recordDecision(ctx, req.Session.ID(), correlationID, tool, decision); err != nil {
+			return nil, err
+		}
+		if decision.Effect != core.DecisionAllow {
+			return g.toolError(decision.ReasonClass), nil
+		}
+
+		if err := g.recordExecutionStarted(ctx, req.Session.ID(), correlationID, tool); err != nil {
+			return nil, err
+		}
+		output := map[string]any{
+			"stub":        true,
+			"tool":        tool.Tool,
+			"echo_digest": argsDigest,
+		}
+		outputJSON, err := json.Marshal(output)
+		if err != nil {
+			return nil, fmt.Errorf("marshal stub output: %w", err)
+		}
+		duration := g.clock.Now().UTC().Sub(start)
+		if err := g.recordExecutionCompleted(ctx, req.Session.ID(), correlationID, tool, duration, len(outputJSON)); err != nil {
+			return nil, err
+		}
+		return &sdk.CallToolResult{
+			Content:           []sdk.Content{&sdk.TextContent{Text: string(outputJSON)}},
+			StructuredContent: output,
+		}, nil
+	}
+}
+
+func (g *Server) unknownTool(ctx context.Context, sessionID string, params *sdk.CallToolParamsRaw) (*sdk.CallToolResult, error) {
+	correlationID, err := g.newULID()
+	if err != nil {
+		return nil, err
+	}
+	rawArgs := params.Arguments
+	if len(rawArgs) == 0 {
+		rawArgs = json.RawMessage(`{}`)
+	}
+	argsDigest, err := audit.PayloadDigestRaw(rawArgs)
+	if err != nil {
+		argsDigest = ""
+	}
+	tool := core.ToolDef{Tool: params.Name}
+	if err := g.recordRequestReceived(ctx, sessionID, correlationID, tool, rawArgs, argsDigest); err != nil {
+		return nil, err
+	}
+	decision := core.Decision{
+		Effect:           core.DecisionDeny,
+		ReasonClass:      "not_permitted",
+		PolicyBundleHash: "stub",
+		ErrorClass:       "unknown_tool",
+	}
+	if err := g.recordDecision(ctx, sessionID, correlationID, tool, decision); err != nil {
+		return nil, err
+	}
+	return g.toolError(decision.ReasonClass), nil
+}
+
+func (g *Server) recordRequestReceived(ctx context.Context, sessionID, correlationID string, tool core.ToolDef, rawArgs json.RawMessage, argsDigest string) error {
+	payload := map[string]any{"args_digest": argsDigest}
+	if tool.RiskClass == core.RiskClassReadOnly {
+		var args any
+		if err := json.Unmarshal(rawArgs, &args); err == nil {
+			payload["args"] = args
+		}
+	}
+	_, err := g.auditor.Record(ctx, core.AuditEvent{
+		EventType:     "REQUEST_RECEIVED",
+		CorrelationID: correlationID,
+		SessionID:     sessionID,
+		ActorKind:     core.ActorKindAgent,
+		ActorID:       g.cfg.AgentID,
+		Subject:       toolSubject(tool),
+		Payload:       payload,
+	})
+	return err
+}
+
+func (g *Server) recordSchemaRejected(ctx context.Context, sessionID, correlationID string, tool core.ToolDef, validationErr error) error {
+	_, err := g.auditor.Record(ctx, core.AuditEvent{
+		EventType:     "REQUEST_REJECTED_SCHEMA",
+		CorrelationID: correlationID,
+		SessionID:     sessionID,
+		ActorKind:     core.ActorKindSystem,
+		ActorID:       "awsgw",
+		Subject:       toolSubject(tool),
+		Payload: map[string]any{
+			"message": validationErr.Error(),
+		},
+	})
+	return err
+}
+
+func (g *Server) recordDecision(ctx context.Context, sessionID, correlationID string, tool core.ToolDef, decision core.Decision) error {
+	_, err := g.auditor.Record(ctx, core.AuditEvent{
+		EventType:     "DECISION",
+		CorrelationID: correlationID,
+		SessionID:     sessionID,
+		ActorKind:     core.ActorKindSystem,
+		ActorID:       "awsgw",
+		Subject: map[string]any{
+			"tool":               tool.Tool,
+			"tool_version":       tool.Version,
+			"effect":             string(decision.Effect),
+			"policy_bundle_hash": decision.PolicyBundleHash,
+		},
+		Payload: mustJSONMap(decision),
+	})
+	return err
+}
+
+func (g *Server) recordExecutionStarted(ctx context.Context, sessionID, correlationID string, tool core.ToolDef) error {
+	_, err := g.auditor.Record(ctx, core.AuditEvent{
+		EventType:     "EXECUTION_STARTED",
+		CorrelationID: correlationID,
+		SessionID:     sessionID,
+		ActorKind:     core.ActorKindSystem,
+		ActorID:       "awsgw",
+		Subject:       toolSubject(tool),
+		Payload:       map[string]any{"stub": true},
+	})
+	return err
+}
+
+func (g *Server) recordExecutionCompleted(ctx context.Context, sessionID, correlationID string, tool core.ToolDef, duration time.Duration, outputBytes int) error {
+	payload := map[string]any{
+		"duration_ms":  duration.Milliseconds(),
+		"output_bytes": outputBytes,
+	}
+	subject := toolSubject(tool)
+	subject["duration_ms"] = duration.Milliseconds()
+	subject["output_bytes"] = outputBytes
+	_, err := g.auditor.Record(ctx, core.AuditEvent{
+		EventType:     "EXECUTION_COMPLETED",
+		CorrelationID: correlationID,
+		SessionID:     sessionID,
+		ActorKind:     core.ActorKindSystem,
+		ActorID:       "awsgw",
+		Subject:       subject,
+		Payload:       payload,
+	})
+	return err
+}
+
+func (g *Server) policyInput(sessionID string, tool core.ToolDef, argsDigest string) core.PolicyInput {
+	openedAt := g.clock.Now().UTC()
+	g.mu.Lock()
+	if t, ok := g.sessionOpened[sessionID]; ok {
+		openedAt = t
+	}
+	g.mu.Unlock()
+
+	return core.PolicyInput{
+		Agent: core.PolicyAgent{
+			ID:       g.cfg.AgentID,
+			Platform: "mcp",
+		},
+		User: core.PolicyUser{ID: g.cfg.UserID},
+		Session: core.PolicySession{
+			ID:       sessionID,
+			OpenedAt: openedAt.Format(time.RFC3339Nano),
+		},
+		Tool: core.PolicyTool{
+			Name:        tool.Tool,
+			Version:     tool.Version,
+			RiskClass:   tool.RiskClass,
+			Permissions: permissions(tool),
+		},
+		Target:     core.PolicyTarget{Env: "unknown"},
+		ArgsDigest: argsDigest,
+		Now:        g.clock.Now().UTC().Format(time.RFC3339Nano),
+	}
+}
+
+func (g *Server) allowRate(sessionID string, tool core.ToolDef) bool {
+	limit := tool.Constraints.RatePerSessionPerMin
+	if limit <= 0 {
+		limit = 60
+	}
+	now := g.clock.Now().UTC().Truncate(time.Minute)
+	key := sessionID + ":" + tool.Tool
+
+	g.mu.Lock()
+	defer g.mu.Unlock()
+
+	counter := g.sessionLimiter[key]
+	if counter == nil || !counter.window.Equal(now) {
+		counter = &rateCounter{window: now}
+		g.sessionLimiter[key] = counter
+	}
+	if counter.count >= limit {
+		return false
+	}
+	counter.count++
+	return true
+}
+
+func (g *Server) highestTool(name string) (core.ToolDef, bool) {
+	var best core.ToolDef
+	found := false
+	for _, tool := range g.catalog.Tools() {
+		if tool.Tool != name {
+			continue
+		}
+		if !found || tool.Version > best.Version {
+			best = tool
+			found = true
+		}
+	}
+	return best, found
+}
+
+func (g *Server) newULID() (string, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+
+	id, err := ulid.New(ulid.Timestamp(g.clock.Now()), g.entropy)
+	if err != nil {
+		return "", fmt.Errorf("generate ulid: %w", err)
+	}
+	return id.String(), nil
+}
+
+func (g *Server) toolError(message string) *sdk.CallToolResult {
+	result := &sdk.CallToolResult{}
+	result.SetError(fmt.Errorf("%s", message))
+	return result
+}
+
+func highestTools(tools []core.ToolDef) []core.ToolDef {
+	byName := map[string]core.ToolDef{}
+	for _, tool := range tools {
+		current, ok := byName[tool.Tool]
+		if !ok || tool.Version > current.Version {
+			byName[tool.Tool] = tool
+		}
+	}
+
+	out := make([]core.ToolDef, 0, len(byName))
+	for _, tool := range byName {
+		out = append(out, tool)
+	}
+	return out
+}
+
+func toolSubject(tool core.ToolDef) map[string]any {
+	return map[string]any{
+		"tool":         tool.Tool,
+		"tool_version": tool.Version,
+	}
+}
+
+func permissions(tool core.ToolDef) []string {
+	if tool.Bindings.AWS == nil {
+		return nil
+	}
+	return append([]string(nil), tool.Bindings.AWS.Permissions...)
+}
+
+func mustJSONMap(v any) map[string]any {
+	raw, err := json.Marshal(v)
+	if err != nil {
+		return map[string]any{"marshal_error": err.Error()}
+	}
+	var out map[string]any
+	if err := json.Unmarshal(raw, &out); err != nil {
+		return map[string]any{"unmarshal_error": err.Error()}
+	}
+	return out
+}
+
+type sessionTransport struct {
+	delegate  sdk.Transport
+	sessionID string
+}
+
+func (t *sessionTransport) Connect(ctx context.Context) (sdk.Connection, error) {
+	conn, err := t.delegate.Connect(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return &sessionConnection{Connection: conn, sessionID: t.sessionID}, nil
+}
+
+type sessionConnection struct {
+	sdk.Connection
+	sessionID string
+}
+
+func (c *sessionConnection) SessionID() string {
+	return c.sessionID
+}

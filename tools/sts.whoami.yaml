@@ -1,0 +1,18 @@
+tool: sts.whoami
+version: 1
+title: Current AWS identity
+description: Return the AWS caller identity that would be used for an invocation.
+risk_class: read_only
+input_schema:
+  type: object
+  properties: {}
+bindings:
+  aws:
+    operation: sts.GetCallerIdentity
+    permissions:
+      - sts:GetCallerIdentity
+    resource_arns:
+      - "*"
+constraints:
+  timeout_seconds: 10
+  rate_per_session_per_min: 60

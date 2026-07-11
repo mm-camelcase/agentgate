@@ -6,6 +6,7 @@ over MCP; the gateway enforces policy, requires human approval for mutating
 actions, executes via short-lived scoped credentials, and records a
 hash-chained audit trail.
 
-**Status:** pre-M1. See `docs/design.md`, `docs/phase-1-build-plan.md`,
-and `specs/` for what's being built. Contracts live in `schemas/` and
-`CLAUDE.md`.
+**Status:** M2 in progress. M1 audit spine is implemented; M2 MCP catalogue
+stub execution is implemented and covered by acceptance tests. See
+`docs/design.md`, `docs/phase-1-build-plan.md`, and `specs/` for what's being
+built. Contracts live in `schemas/` and `CLAUDE.md`.

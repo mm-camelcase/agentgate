@@ -10,8 +10,12 @@ import (
 )
 
 type Config struct {
-	DataDir  string `yaml:"data_dir"`
-	LogLevel string `yaml:"log_level"`
+	DataDir     string   `yaml:"data_dir"`
+	LogLevel    string   `yaml:"log_level"`
+	AgentID     string   `yaml:"agent_id"`
+	UserID      string   `yaml:"user_id"`
+	ToolsDir    string   `yaml:"tools_dir"`
+	M2Allowlist []string `yaml:"m2_allowlist"`
 }
 
 func Load(path string) (Config, error) {
@@ -26,8 +30,12 @@ func Load(path string) (Config, error) {
 	defer file.Close()
 
 	cfg := Config{
-		DataDir:  ".agentgate",
-		LogLevel: "info",
+		DataDir:     ".agentgate",
+		LogLevel:    "info",
+		AgentID:     "codex",
+		UserID:      "local-user",
+		ToolsDir:    "tools",
+		M2Allowlist: []string{},
 	}
 
 	decoder := yaml.NewDecoder(file)
@@ -44,6 +52,15 @@ func Load(path string) (Config, error) {
 func (c Config) Validate() error {
 	if strings.TrimSpace(c.DataDir) == "" {
 		return errors.New("validate config: data_dir is required")
+	}
+	if strings.TrimSpace(c.AgentID) == "" {
+		return errors.New("validate config: agent_id is required")
+	}
+	if strings.TrimSpace(c.UserID) == "" {
+		return errors.New("validate config: user_id is required")
+	}
+	if strings.TrimSpace(c.ToolsDir) == "" {
+		return errors.New("validate config: tools_dir is required")
 	}
 	switch c.LogLevel {
 	case "debug", "info", "warn", "error":

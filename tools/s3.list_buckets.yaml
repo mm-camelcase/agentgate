@@ -1,0 +1,27 @@
+tool: s3.list_buckets
+version: 1
+title: List S3 buckets
+description: List S3 buckets visible in the selected AWS account.
+risk_class: read_only
+input_schema:
+  type: object
+  required:
+    - account
+  properties:
+    account:
+      type: string
+      pattern: "^[0-9]{12}$"
+    region:
+      type: string
+      pattern: "^[a-z]{2}-[a-z]+-[0-9]$"
+      default: us-east-1
+bindings:
+  aws:
+    operation: s3.ListBuckets
+    permissions:
+      - s3:ListAllMyBuckets
+    resource_arns:
+      - "*"
+constraints:
+  timeout_seconds: 10
+  rate_per_session_per_min: 60

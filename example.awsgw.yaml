@@ -1,0 +1,9 @@
+data_dir: .agentgate
+log_level: info
+agent_id: codex-local
+user_id: mark
+tools_dir: tools
+m2_allowlist:
+  - sts.whoami
+  - s3.list_buckets
+  - ec2.describe_instances
