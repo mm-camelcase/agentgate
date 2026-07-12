@@ -8,6 +8,9 @@ via short-lived STS credentials, and writes a hash-chained audit log.
 Read before coding:
 - `docs/design.md` — full architecture (context, not contract)
 - `docs/phase-1-build-plan.md` — milestones (context, not contract)
+- `docs/phase-2-build-plan.md` — Phase 2+ roadmap sketch (context, not contract)
+- `specs/README.md` — milestone status table, spec conventions, and the guide
+  for authoring specs for not-yet-specced milestones (M7+)
 - `specs/M<current>.md` — the ONLY milestone in scope right now
 - `schemas/` — source of truth for all shared data shapes. Never improvise a
   shape that exists here. If a schema seems wrong, STOP and ask; do not extend it.

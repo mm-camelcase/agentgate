@@ -15,6 +15,7 @@ import (
 	"time"
 
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/open-policy-agent/opa/v1/tester"
 	"github.com/spf13/cobra"
 
 	"github.com/mm-camelcase/agentgate/internal/audit"
@@ -22,7 +23,7 @@ import (
 	"github.com/mm-camelcase/agentgate/internal/config"
 	"github.com/mm-camelcase/agentgate/internal/core"
 	gatewaymcp "github.com/mm-camelcase/agentgate/internal/mcp"
-	"github.com/mm-camelcase/agentgate/internal/policy/stub"
+	"github.com/mm-camelcase/agentgate/internal/policy"
 	"github.com/mm-camelcase/agentgate/internal/store/sqlite"
 )
 
@@ -60,7 +61,7 @@ func rootCommand() *cobra.Command {
 		SilenceUsage:  true,
 	}
 	cmd.PersistentFlags().StringVar(&configPath, "config", "awsgw.yaml", "path to awsgw.yaml")
-	cmd.AddCommand(serveCommand(), auditCommand(), versionCommand())
+	cmd.AddCommand(serveCommand(), auditCommand(), policyCommand(), versionCommand())
 	return cmd
 }
 
@@ -93,7 +94,10 @@ func serveCommand() *cobra.Command {
 				if err != nil {
 					return err
 				}
-				engine := stub.New(rt.cfg.M2Allowlist)
+				engine, err := loadPolicy(ctx, rt)
+				if err != nil {
+					return err
+				}
 				server, err := gatewaymcp.NewServer(rt.cfg, cat, engine, rt.auditor, core.RealClock{})
 				if err != nil {
 					return err
@@ -278,6 +282,100 @@ func loadCatalog(ctx context.Context, rt *runtimeEnv) (*catalog.Catalog, error) 
 		return nil, err
 	}
 	return cat, nil
+}
+
+func loadPolicy(ctx context.Context, rt *runtimeEnv) (*policy.Engine, error) {
+	engine, err := policy.New(rt.cfg.PoliciesDir, policy.Data{GatewayAccount: rt.cfg.GatewayAccount})
+	if err != nil {
+		return nil, err
+	}
+	if _, err := rt.auditor.Record(ctx, core.AuditEvent{
+		EventType: "POLICY_LOADED",
+		ActorKind: core.ActorKindSystem,
+		ActorID:   "awsgw",
+		Subject:   map[string]any{},
+		Payload: map[string]any{
+			"policy_bundle_hash": engine.BundleHash(),
+			"policies_dir":       rt.cfg.PoliciesDir,
+		},
+	}); err != nil {
+		return nil, err
+	}
+	return engine, nil
+}
+
+func policyCommand() *cobra.Command {
+	cmd := &cobra.Command{
+		Use:   "policy",
+		Short: "work with the policy bundle",
+	}
+	cmd.AddCommand(policyTestCommand())
+	return cmd
+}
+
+func policyTestCommand() *cobra.Command {
+	var dir string
+	var verbose bool
+
+	cmd := &cobra.Command{
+		Use:   "test",
+		Short: "run the policy bundle's Rego tests",
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			ctx := cmd.Context()
+			if dir == "" {
+				cfg, err := config.Load(configPath)
+				if err != nil {
+					return err
+				}
+				dir = cfg.PoliciesDir
+			}
+
+			modules, store, err := tester.Load([]string{dir}, nil)
+			if err != nil {
+				fmt.Fprintf(cmd.ErrOrStderr(), "load policy tests: %v\n", err)
+				return exitError{code: 2}
+			}
+			txn, err := store.NewTransaction(ctx)
+			if err != nil {
+				fmt.Fprintf(cmd.ErrOrStderr(), "open policy test transaction: %v\n", err)
+				return exitError{code: 2}
+			}
+			defer store.Abort(ctx, txn)
+
+			runner := tester.NewRunner().SetStore(store).SetModules(modules)
+			results, err := runner.RunTests(ctx, txn)
+			if err != nil {
+				fmt.Fprintf(cmd.ErrOrStderr(), "run policy tests: %v\n", err)
+				return exitError{code: 2}
+			}
+
+			failed := false
+			ran := 0
+			for result := range results {
+				ran++
+				status := "PASS"
+				if !result.Pass() {
+					status = "FAIL"
+					failed = true
+				}
+				fmt.Fprintf(cmd.OutOrStdout(), "%s %s.%s\n", status, result.Package, result.Name)
+				if verbose && result.Error != nil {
+					fmt.Fprintf(cmd.OutOrStdout(), "  error: %v\n", result.Error)
+				}
+			}
+			if ran == 0 {
+				fmt.Fprintln(cmd.ErrOrStderr(), "no policy tests found")
+				return exitError{code: 2}
+			}
+			if failed {
+				return exitError{code: 1}
+			}
+			return nil
+		},
+	}
+	cmd.Flags().StringVar(&dir, "dir", "", "policies directory (default: policies_dir from config)")
+	cmd.Flags().BoolVarP(&verbose, "verbose", "v", false, "print test error details")
+	return cmd
 }
 
 func parseLogLevel(level string) slog.Leveler {

@@ -16,9 +16,30 @@ import (
 	"github.com/mm-camelcase/agentgate/internal/config"
 	"github.com/mm-camelcase/agentgate/internal/core"
 	gatewaymcp "github.com/mm-camelcase/agentgate/internal/mcp"
-	"github.com/mm-camelcase/agentgate/internal/policy/stub"
 	"github.com/mm-camelcase/agentgate/internal/store/sqlite"
 )
+
+// allowlistEngine reproduces the deleted M2 policy stub so the M2 pipeline
+// scenarios (list filtering, deny audit, rate limit) stay verbatim; real
+// policy behaviour is covered by the M3 suite.
+type allowlistEngine struct {
+	allow map[string]struct{}
+}
+
+func newAllowlistEngine(allowlist []string) *allowlistEngine {
+	allow := make(map[string]struct{}, len(allowlist))
+	for _, tool := range allowlist {
+		allow[tool] = struct{}{}
+	}
+	return &allowlistEngine{allow: allow}
+}
+
+func (e *allowlistEngine) Evaluate(_ context.Context, in core.PolicyInput) (core.Decision, error) {
+	if _, ok := e.allow[in.Tool.Name]; ok {
+		return core.Decision{Effect: core.DecisionAllow, ReasonClass: "ok", PolicyBundleHash: "stub"}, nil
+	}
+	return core.Decision{Effect: core.DecisionDeny, ReasonClass: "not_permitted", PolicyBundleHash: "stub"}, nil
+}
 
 func TestM2ListIsPolicyFiltered(t *testing.T) {
 	t.Parallel()
@@ -321,14 +342,13 @@ func newM2Harness(t *testing.T, toolsDir string, allowlist []string) *m2Harness 
 	}
 
 	cfg := config.Config{
-		DataDir:     t.TempDir(),
-		LogLevel:    "error",
-		AgentID:     "codex-test",
-		UserID:      "mark-test",
-		ToolsDir:    toolsDir,
-		M2Allowlist: allowlist,
+		DataDir:  t.TempDir(),
+		LogLevel: "error",
+		AgentID:  "codex-test",
+		UserID:   "mark-test",
+		ToolsDir: toolsDir,
 	}
-	server, err := gatewaymcp.NewServer(cfg, cat, stub.New(allowlist), auditor, clock)
+	server, err := gatewaymcp.NewServer(cfg, cat, newAllowlistEngine(allowlist), auditor, clock)
 	if err != nil {
 		t.Fatalf("mcp.NewServer() error = %v", err)
 	}
