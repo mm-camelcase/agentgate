@@ -1,0 +1,33 @@
+tool: s3.get_bucket_info
+version: 1
+title: Get S3 bucket info
+description: Location and versioning status for one bucket.
+risk_class: read_only
+input_schema:
+  type: object
+  required:
+    - account
+    - region
+    - bucket
+  properties:
+    account:
+      type: string
+      pattern: "^[0-9]{12}$"
+    region:
+      type: string
+      pattern: "^[a-z]{2}-[a-z]+-[0-9]$"
+    bucket:
+      type: string
+      minLength: 3
+      maxLength: 63
+bindings:
+  aws:
+    operation: s3.GetBucketInfo
+    permissions:
+      - s3:GetBucketLocation
+      - s3:GetBucketVersioning
+    resource_arns:
+      - "*"
+constraints:
+  timeout_seconds: 20
+  rate_per_session_per_min: 60

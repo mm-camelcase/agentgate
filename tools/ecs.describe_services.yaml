@@ -1,0 +1,41 @@
+tool: ecs.describe_services
+version: 1
+title: Describe ECS services
+description: Status, counts, and task definition for ECS services in a cluster.
+risk_class: read_only
+input_schema:
+  type: object
+  required:
+    - account
+    - region
+    - cluster
+    - services
+  properties:
+    account:
+      type: string
+      pattern: "^[0-9]{12}$"
+    region:
+      type: string
+      pattern: "^[a-z]{2}-[a-z]+-[0-9]$"
+    cluster:
+      type: string
+      minLength: 1
+      maxLength: 255
+    services:
+      type: array
+      minItems: 1
+      maxItems: 10
+      items:
+        type: string
+        minLength: 1
+        maxLength: 255
+bindings:
+  aws:
+    operation: ecs.DescribeServices
+    permissions:
+      - ecs:DescribeServices
+    resource_arns:
+      - "*"
+constraints:
+  timeout_seconds: 20
+  rate_per_session_per_min: 60

@@ -1,0 +1,27 @@
+tool: cost.get_daily_spend
+version: 1
+title: Get daily AWS spend
+description: Unblended daily cost for the last N days.
+risk_class: read_only
+input_schema:
+  type: object
+  required:
+    - account
+  properties:
+    account:
+      type: string
+      pattern: "^[0-9]{12}$"
+    days:
+      type: integer
+      minimum: 1
+      maximum: 31
+bindings:
+  aws:
+    operation: ce.GetCostAndUsage
+    permissions:
+      - ce:GetCostAndUsage
+    resource_arns:
+      - "*"
+constraints:
+  timeout_seconds: 30
+  rate_per_session_per_min: 10

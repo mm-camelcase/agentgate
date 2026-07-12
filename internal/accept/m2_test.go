@@ -2,6 +2,7 @@ package accept_test
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -9,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/aws/aws-sdk-go-v2/aws"
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/mm-camelcase/agentgate/internal/audit"
@@ -39,6 +41,30 @@ func (e *allowlistEngine) Evaluate(_ context.Context, in core.PolicyInput) (core
 		return core.Decision{Effect: core.DecisionAllow, ReasonClass: "ok", PolicyBundleHash: "stub"}, nil
 	}
 	return core.Decision{Effect: core.DecisionDeny, ReasonClass: "not_permitted", PolicyBundleHash: "stub"}, nil
+}
+
+// stubBroker and stubExecutor reproduce the M2 stubbed-execution shape so
+// the M2/M3 pipeline scenarios stay verbatim (granted by specs/M4). The
+// broker emits no CREDENTIAL_ISSUED, preserving those suites' event orders;
+// real broker/executor behaviour is covered by the M4 suite.
+type stubBroker struct{}
+
+func (stubBroker) Credentials(context.Context, core.Invocation, core.Decision) (aws.CredentialsProvider, error) {
+	return aws.AnonymousCredentials{}, nil
+}
+
+type stubExecutor struct{}
+
+func (stubExecutor) Execute(_ context.Context, inv core.Invocation, _ aws.CredentialsProvider) (core.ExecResult, error) {
+	raw, err := json.Marshal(map[string]any{
+		"stub":        true,
+		"tool":        inv.Tool.Tool,
+		"echo_digest": inv.ArgsDigest,
+	})
+	if err != nil {
+		return core.ExecResult{}, err
+	}
+	return core.ExecResult{Output: raw, OutputBytes: len(raw)}, nil
 }
 
 func TestM2ListIsPolicyFiltered(t *testing.T) {
@@ -348,7 +374,7 @@ func newM2Harness(t *testing.T, toolsDir string, allowlist []string) *m2Harness 
 		UserID:   "mark-test",
 		ToolsDir: toolsDir,
 	}
-	server, err := gatewaymcp.NewServer(cfg, cat, newAllowlistEngine(allowlist), auditor, clock)
+	server, err := gatewaymcp.NewServer(cfg, cat, newAllowlistEngine(allowlist), stubBroker{}, stubExecutor{}, auditor, clock)
 	if err != nil {
 		t.Fatalf("mcp.NewServer() error = %v", err)
 	}
@@ -387,7 +413,8 @@ func (h *m2Harness) close(t *testing.T) {
 		}
 	}
 	if h.serverSession != nil {
-		if err := h.serverSession.Wait(context.Background()); err != nil && !strings.Contains(err.Error(), "connection closed") {
+		err := h.serverSession.Wait(context.Background())
+		if err != nil && !strings.Contains(err.Error(), "connection closed") && !strings.Contains(err.Error(), "closed pipe") {
 			t.Errorf("serverSession.Wait() error = %v", err)
 		}
 	}

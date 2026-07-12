@@ -3,6 +3,8 @@ package core
 import (
 	"context"
 	"encoding/json"
+
+	"github.com/aws/aws-sdk-go-v2/aws"
 )
 
 type Store interface {
@@ -20,4 +22,12 @@ type Catalog interface {
 
 type PolicyEngine interface {
 	Evaluate(ctx context.Context, in PolicyInput) (Decision, error)
+}
+
+type Broker interface {
+	Credentials(ctx context.Context, inv Invocation, d Decision) (aws.CredentialsProvider, error)
+}
+
+type Executor interface {
+	Execute(ctx context.Context, inv Invocation, creds aws.CredentialsProvider) (ExecResult, error)
 }

@@ -435,7 +435,7 @@ func newM3Harness(t *testing.T, opts m3Options) *m3Harness {
 		GatewayAccount: opts.gatewayAccount,
 		Accounts:       map[string]config.AccountConfig{devAccount: {Env: "dev"}},
 	}
-	server, err := gatewaymcp.NewServer(cfg, cat, engine, auditor, clock)
+	server, err := gatewaymcp.NewServer(cfg, cat, engine, stubBroker{}, stubExecutor{}, auditor, clock)
 	if err != nil {
 		t.Fatalf("mcp.NewServer() error = %v", err)
 	}

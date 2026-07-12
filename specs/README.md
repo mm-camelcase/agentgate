@@ -12,8 +12,8 @@ in `schemas/`, **the schema wins** — stop and reconcile before coding.
 | M1 — Skeleton + audit spine | `M1-skeleton-audit.md` | ✅ implemented |
 | M2 — MCP server + catalogue (stubbed) | `M2-mcp-catalog.md` | ✅ implemented |
 | M3 — Policy engine (embedded OPA) | `M3-policy-engine.md` | ✅ implemented |
-| M4 — Broker + real read-only execution | `M4-broker-execution.md` | ⬜ next |
-| M5 — Approvals + first mutating tools | `M5-approvals.md` | ⬜ |
+| M4 — Broker + real read-only execution | `M4-broker-execution.md` | ✅ implemented (real-AWS demo pending — see README-M4.md) |
+| M5 — Approvals + first mutating tools | `M5-approvals.md` | ⬜ next |
 | M6 — Compose mode + AWS deploy | `M6-compose-deploy.md` | ⬜ |
 | M7–M12 — Phase 2 (identity, policy CM, approvals v2, catalogue depth, hardening, evidence) | not specced — see `docs/phase-2-build-plan.md` | 🔮 |
 

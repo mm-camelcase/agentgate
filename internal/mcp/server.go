@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"strings"
@@ -16,14 +17,17 @@ import (
 	"github.com/mm-camelcase/agentgate/internal/audit"
 	"github.com/mm-camelcase/agentgate/internal/config"
 	"github.com/mm-camelcase/agentgate/internal/core"
+	gatewayexec "github.com/mm-camelcase/agentgate/internal/exec"
 )
 
 type Server struct {
-	cfg     config.Config
-	catalog core.Catalog
-	policy  core.PolicyEngine
-	auditor *audit.Auditor
-	clock   core.Clock
+	cfg      config.Config
+	catalog  core.Catalog
+	policy   core.PolicyEngine
+	broker   core.Broker
+	executor core.Executor
+	auditor  *audit.Auditor
+	clock    core.Clock
 
 	server *sdk.Server
 
@@ -46,11 +50,16 @@ type rateCounter struct {
 	count  int
 }
 
-func NewServer(cfg config.Config, catalog core.Catalog, policy core.PolicyEngine, auditor *audit.Auditor, clock core.Clock) (*Server, error) {
+func NewServer(cfg config.Config, catalog core.Catalog, policy core.PolicyEngine, broker core.Broker, executor core.Executor, auditor *audit.Auditor, clock core.Clock) (*Server, error) {
+	if broker == nil || executor == nil {
+		return nil, fmt.Errorf("new mcp server: broker and executor are required")
+	}
 	g := &Server{
 		cfg:            cfg,
 		catalog:        catalog,
 		policy:         policy,
+		broker:         broker,
+		executor:       executor,
 		auditor:        auditor,
 		clock:          clock,
 		policyHash:     "unknown",
@@ -299,26 +308,63 @@ func (g *Server) toolHandler(tool core.ToolDef) sdk.ToolHandler {
 			return g.toolError(decision.ReasonClass), nil
 		}
 
+		inv := core.Invocation{
+			CorrelationID: correlationID,
+			SessionID:     req.Session.ID(),
+			Tool:          tool,
+			Args:          rawArgs,
+			ArgsDigest:    argsDigest,
+			Target:        g.resolveTarget(rawArgs),
+		}
+
+		creds, err := g.broker.Credentials(ctx, inv, decision)
+		if err != nil {
+			if recordErr := g.recordExecutionFailed(ctx, req.Session.ID(), correlationID, tool, "broker_error", err); recordErr != nil {
+				return nil, recordErr
+			}
+			return g.toolError("broker_error"), nil
+		}
+
 		if err := g.recordExecutionStarted(ctx, req.Session.ID(), correlationID, tool); err != nil {
 			return nil, err
 		}
-		output := map[string]any{
-			"stub":        true,
-			"tool":        tool.Tool,
-			"echo_digest": argsDigest,
-		}
-		outputJSON, err := json.Marshal(output)
+		result, err := g.executor.Execute(ctx, inv, creds)
 		if err != nil {
-			return nil, fmt.Errorf("marshal stub output: %w", err)
+			errorClass := classifyExecError(err)
+			if recordErr := g.recordExecutionFailed(ctx, req.Session.ID(), correlationID, tool, errorClass, err); recordErr != nil {
+				return nil, recordErr
+			}
+			return g.toolError(errorClass), nil
 		}
+
 		duration := g.clock.Now().UTC().Sub(start)
-		if err := g.recordExecutionCompleted(ctx, req.Session.ID(), correlationID, tool, duration, len(outputJSON)); err != nil {
+		outputDigest, digestErr := audit.PayloadDigestRaw(result.Output)
+		if digestErr != nil {
+			outputDigest = ""
+		}
+		if err := g.recordExecutionCompleted(ctx, req.Session.ID(), correlationID, tool, duration, result.OutputBytes, outputDigest); err != nil {
 			return nil, err
 		}
+
+		var structured any
+		if err := json.Unmarshal(result.Output, &structured); err != nil {
+			structured = nil
+		}
 		return &sdk.CallToolResult{
-			Content:           []sdk.Content{&sdk.TextContent{Text: string(outputJSON)}},
-			StructuredContent: output,
+			Content:           []sdk.Content{&sdk.TextContent{Text: string(result.Output)}},
+			StructuredContent: structured,
 		}, nil
+	}
+}
+
+func classifyExecError(err error) string {
+	switch {
+	case errors.Is(err, context.DeadlineExceeded):
+		return "timeout"
+	case errors.Is(err, gatewayexec.ErrNoExecutor):
+		return "no_executor"
+	default:
+		return "aws_error"
 	}
 }
 
@@ -417,15 +463,38 @@ func (g *Server) recordExecutionStarted(ctx context.Context, sessionID, correlat
 		ActorKind:     core.ActorKindSystem,
 		ActorID:       "awsgw",
 		Subject:       toolSubject(tool),
-		Payload:       map[string]any{"stub": true},
+		Payload:       map[string]any{},
 	})
 	return err
 }
 
-func (g *Server) recordExecutionCompleted(ctx context.Context, sessionID, correlationID string, tool core.ToolDef, duration time.Duration, outputBytes int) error {
+func (g *Server) recordExecutionFailed(ctx context.Context, sessionID, correlationID string, tool core.ToolDef, errorClass string, execErr error) error {
+	message := execErr.Error()
+	if len(message) > 500 {
+		message = message[:500]
+	}
+	subject := toolSubject(tool)
+	subject["error_class"] = errorClass
+	_, err := g.auditor.Record(ctx, core.AuditEvent{
+		EventType:     "EXECUTION_FAILED",
+		CorrelationID: correlationID,
+		SessionID:     sessionID,
+		ActorKind:     core.ActorKindSystem,
+		ActorID:       "awsgw",
+		Subject:       subject,
+		Payload: map[string]any{
+			"error_class": errorClass,
+			"message":     message,
+		},
+	})
+	return err
+}
+
+func (g *Server) recordExecutionCompleted(ctx context.Context, sessionID, correlationID string, tool core.ToolDef, duration time.Duration, outputBytes int, outputDigest string) error {
 	payload := map[string]any{
-		"duration_ms":  duration.Milliseconds(),
-		"output_bytes": outputBytes,
+		"duration_ms":   duration.Milliseconds(),
+		"output_bytes":  outputBytes,
+		"output_digest": outputDigest,
 	}
 	subject := toolSubject(tool)
 	subject["duration_ms"] = duration.Milliseconds()

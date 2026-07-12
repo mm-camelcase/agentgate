@@ -94,10 +94,23 @@ type ExecResult struct {
     filtered output); EXECUTION_FAILED (error_class: `timeout`,
     `aws_error`, `broker_error`, `output_policy`) instead when it fails —
     the agent gets a tool error naming only the error_class.
-  - `allow` + any other risk class => this cannot happen while only the
-    readonly role exists: treat as deny with error_class
-    `mutating_needs_approval_flow` (removed in M5).
-  - Stub execution path is deleted.
+  - `allow` + any other risk class (possible: M3's baseline allows mutating
+    in dev) => same pipeline, same readonly role. AMENDED during
+    implementation — the original clause here ("treat as deny,
+    error_class mutating_needs_approval_flow") contradicted M3's env-gate
+    behaviour and acceptance test 2. A policy-sanctioned allow flows through
+    the governed pipeline; the readonly role structurally lacks mutate
+    permissions, so a real mutation fails at AWS as EXECUTION_FAILED
+    (aws_error) until M5 introduces the mutate role behind approval.
+  - Stub execution path is deleted. The M2/M3 acceptance harnesses (which
+    assert the stub output shape and event orders without CREDENTIAL_ISSUED)
+    keep their scenarios verbatim via test-local fakes: a no-op broker that
+    emits no audit and an executor returning the M2 stub JSON — same
+    precedent as M3's test-local allowlist engine.
+  - The implicit region condition from `target.region` is skipped for
+    global-endpoint operations (`iam.*`, `sts.*`, `ce.*`, `s3.ListBuckets`)
+    where it would wrongly deny the call; explicit `restrict_regions`
+    obligations always apply. (Also an implementation amendment.)
 - **Starter tool YAMLs** (10 total; realistic schemas + exact minimal
   permissions; all read_only): keep the existing 3 read-only files and add
   `s3.get_bucket_info`, `ecs.describe_services`, `logs.tail`,
