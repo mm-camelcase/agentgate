@@ -1,0 +1,40 @@
+tool: logs.tail
+version: 1
+title: Tail CloudWatch logs
+description: Recent events from one CloudWatch Logs group.
+risk_class: read_only
+input_schema:
+  type: object
+  required:
+    - account
+    - region
+    - log_group
+  properties:
+    account:
+      type: string
+      pattern: "^[0-9]{12}$"
+    region:
+      type: string
+      pattern: "^[a-z]{2}-[a-z]+-[0-9]$"
+    log_group:
+      type: string
+      minLength: 1
+      maxLength: 512
+    lookback_minutes:
+      type: integer
+      minimum: 1
+      maximum: 1440
+    limit:
+      type: integer
+      minimum: 1
+      maximum: 1000
+bindings:
+  aws:
+    operation: logs.FilterLogEvents
+    permissions:
+      - logs:FilterLogEvents
+    resource_arns:
+      - "*"
+constraints:
+  timeout_seconds: 30
+  rate_per_session_per_min: 30

@@ -10,7 +10,10 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-var accountIDPattern = regexp.MustCompile(`^[0-9]{12}$`)
+var (
+	accountIDPattern = regexp.MustCompile(`^[0-9]{12}$`)
+	roleARNPattern   = regexp.MustCompile(`^arn:aws:iam::[0-9]{12}:role/.+$`)
+)
 
 type Config struct {
 	DataDir        string                   `yaml:"data_dir"`
@@ -23,6 +26,13 @@ type Config struct {
 	Accounts       map[string]AccountConfig `yaml:"accounts"`
 	DefaultAccount string                   `yaml:"default_account"`
 	DefaultRegion  string                   `yaml:"default_region"`
+	AWS            AWSConfig                `yaml:"aws"`
+}
+
+type AWSConfig struct {
+	ReadonlyRoleARN string `yaml:"readonly_role_arn"`
+	STSRegion       string `yaml:"sts_region"`
+	ExternalID      string `yaml:"external_id"`
 }
 
 type AccountConfig struct {
@@ -91,6 +101,9 @@ func (c Config) Validate() error {
 		default:
 			return fmt.Errorf("validate config: accounts[%s].env %q must be dev, staging, or prod", account, entry.Env)
 		}
+	}
+	if c.AWS.ReadonlyRoleARN != "" && !roleARNPattern.MatchString(c.AWS.ReadonlyRoleARN) {
+		return fmt.Errorf("validate config: aws.readonly_role_arn %q is not an IAM role ARN", c.AWS.ReadonlyRoleARN)
 	}
 	switch c.LogLevel {
 	case "debug", "info", "warn", "error":

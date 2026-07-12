@@ -14,14 +14,18 @@ import (
 	"syscall"
 	"time"
 
+	awsconfig "github.com/aws/aws-sdk-go-v2/config"
+	"github.com/aws/aws-sdk-go-v2/service/sts"
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/open-policy-agent/opa/v1/tester"
 	"github.com/spf13/cobra"
 
 	"github.com/mm-camelcase/agentgate/internal/audit"
+	"github.com/mm-camelcase/agentgate/internal/broker"
 	"github.com/mm-camelcase/agentgate/internal/catalog"
 	"github.com/mm-camelcase/agentgate/internal/config"
 	"github.com/mm-camelcase/agentgate/internal/core"
+	gatewayexec "github.com/mm-camelcase/agentgate/internal/exec"
 	gatewaymcp "github.com/mm-camelcase/agentgate/internal/mcp"
 	"github.com/mm-camelcase/agentgate/internal/policy"
 	"github.com/mm-camelcase/agentgate/internal/store/sqlite"
@@ -98,7 +102,11 @@ func serveCommand() *cobra.Command {
 				if err != nil {
 					return err
 				}
-				server, err := gatewaymcp.NewServer(rt.cfg, cat, engine, rt.auditor, core.RealClock{})
+				gatewayBroker, executor, err := buildExecution(ctx, rt, cat)
+				if err != nil {
+					return err
+				}
+				server, err := gatewaymcp.NewServer(rt.cfg, cat, engine, gatewayBroker, executor, rt.auditor, core.RealClock{})
 				if err != nil {
 					return err
 				}
@@ -302,6 +310,31 @@ func loadPolicy(ctx context.Context, rt *runtimeEnv) (*policy.Engine, error) {
 		return nil, err
 	}
 	return engine, nil
+}
+
+// buildExecution wires the real STS broker and AWS executor for serve. The
+// gateway's own AWS identity comes from the default credential chain (env,
+// profile, or instance role) — agents never see any of it.
+func buildExecution(ctx context.Context, rt *runtimeEnv, cat core.Catalog) (core.Broker, core.Executor, error) {
+	if rt.cfg.AWS.ReadonlyRoleARN == "" {
+		return nil, nil, errors.New("serve: aws.readonly_role_arn is required")
+	}
+	if rt.cfg.AWS.STSRegion == "" {
+		return nil, nil, errors.New("serve: aws.sts_region is required")
+	}
+
+	awsCfg, err := awsconfig.LoadDefaultConfig(ctx, awsconfig.WithRegion(rt.cfg.AWS.STSRegion))
+	if err != nil {
+		return nil, nil, fmt.Errorf("serve: load AWS config: %w", err)
+	}
+	stsClient := sts.NewFromConfig(awsCfg)
+
+	gatewayBroker, err := broker.New(stsClient, cat, rt.auditor, rt.cfg.AWS.ReadonlyRoleARN, rt.cfg.AWS.ExternalID)
+	if err != nil {
+		return nil, nil, err
+	}
+	executor := gatewayexec.New(gatewayexec.SDKClients(), rt.cfg.AWS.STSRegion, core.RealClock{})
+	return gatewayBroker, executor, nil
 }
 
 func policyCommand() *cobra.Command {

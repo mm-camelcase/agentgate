@@ -1,0 +1,53 @@
+tool: cloudwatch.get_metrics
+version: 1
+title: Get CloudWatch metric statistics
+description: Datapoints for one metric over a lookback window.
+risk_class: read_only
+input_schema:
+  type: object
+  required:
+    - account
+    - region
+    - namespace
+    - metric_name
+  properties:
+    account:
+      type: string
+      pattern: "^[0-9]{12}$"
+    region:
+      type: string
+      pattern: "^[a-z]{2}-[a-z]+-[0-9]$"
+    namespace:
+      type: string
+      minLength: 1
+      maxLength: 255
+    metric_name:
+      type: string
+      minLength: 1
+      maxLength: 255
+    dimension_name:
+      type: string
+      maxLength: 255
+    dimension_value:
+      type: string
+      maxLength: 1024
+    period_seconds:
+      type: integer
+      minimum: 60
+      maximum: 86400
+    lookback_minutes:
+      type: integer
+      minimum: 1
+      maximum: 10080
+    stat:
+      enum: [Average, Sum, Maximum, Minimum, SampleCount]
+bindings:
+  aws:
+    operation: cloudwatch.GetMetricStatistics
+    permissions:
+      - cloudwatch:GetMetricStatistics
+    resource_arns:
+      - "*"
+constraints:
+  timeout_seconds: 20
+  rate_per_session_per_min: 60

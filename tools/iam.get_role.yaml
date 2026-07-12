@@ -1,0 +1,28 @@
+tool: iam.get_role
+version: 1
+title: Get IAM role
+description: Read one IAM role's metadata and trust policy (read-only).
+risk_class: read_only
+input_schema:
+  type: object
+  required:
+    - account
+    - role_name
+  properties:
+    account:
+      type: string
+      pattern: "^[0-9]{12}$"
+    role_name:
+      type: string
+      minLength: 1
+      maxLength: 64
+bindings:
+  aws:
+    operation: iam.GetRole
+    permissions:
+      - iam:GetRole
+    resource_arns:
+      - "*"
+constraints:
+  timeout_seconds: 20
+  rate_per_session_per_min: 30

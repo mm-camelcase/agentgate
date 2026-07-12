@@ -11,3 +11,7 @@ accounts:
   "210987654321":
     env: prod
 default_region: eu-west-1
+aws:
+  readonly_role_arn: arn:aws:iam::123456789012:role/awsgw-readonly
+  sts_region: eu-west-1
+  # external_id: optional-shared-secret
