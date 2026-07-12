@@ -30,11 +30,13 @@ type STSAPI interface {
 }
 
 type Broker struct {
-	stsClient  STSAPI
-	catalog    core.Catalog
-	auditor    *audit.Auditor
-	roleARN    string
-	externalID string
+	stsClient     STSAPI
+	catalog       core.Catalog
+	auditor       *audit.Auditor
+	roleARN       string
+	mutateRoleARN string
+	useRiskRoles  bool
+	externalID    string
 }
 
 func New(stsClient STSAPI, catalog core.Catalog, auditor *audit.Auditor, roleARN, externalID string) (*Broker, error) {
@@ -53,8 +55,25 @@ func New(stsClient STSAPI, catalog core.Catalog, auditor *audit.Auditor, roleARN
 	}, nil
 }
 
+func NewWithRoles(stsClient STSAPI, catalog core.Catalog, auditor *audit.Auditor, readonlyRoleARN, mutateRoleARN, externalID string) (*Broker, error) {
+	if mutateRoleARN == "" {
+		return nil, errors.New("new broker: mutate role ARN is required")
+	}
+	b, err := New(stsClient, catalog, auditor, readonlyRoleARN, externalID)
+	if err != nil {
+		return nil, err
+	}
+	b.mutateRoleARN = mutateRoleARN
+	b.useRiskRoles = true
+	return b, nil
+}
+
 func (b *Broker) Credentials(ctx context.Context, inv core.Invocation, d core.Decision) (aws.CredentialsProvider, error) {
 	if err := b.checkBindings(inv); err != nil {
+		return nil, err
+	}
+	roleARN, err := b.roleARNFor(inv)
+	if err != nil {
 		return nil, err
 	}
 
@@ -77,7 +96,7 @@ func (b *Broker) Credentials(ctx context.Context, inv core.Invocation, d core.De
 	}
 
 	input := &sts.AssumeRoleInput{
-		RoleArn:         aws.String(b.roleARN),
+		RoleArn:         aws.String(roleARN),
 		RoleSessionName: aws.String(inv.CorrelationID),
 		Policy:          aws.String(string(policyJSON)),
 		DurationSeconds: aws.Int32(int32(ttl)),
@@ -104,12 +123,12 @@ func (b *Broker) Credentials(ctx context.Context, inv core.Invocation, d core.De
 		ActorKind:     core.ActorKindSystem,
 		ActorID:       "awsgw",
 		Subject: map[string]any{
-			"role_arn":     b.roleARN,
+			"role_arn":     roleARN,
 			"ttl_seconds":  ttl,
 			"scope_digest": scopeDigest,
 		},
 		Payload: map[string]any{
-			"role_arn":     b.roleARN,
+			"role_arn":     roleARN,
 			"ttl_seconds":  ttl,
 			"scope_digest": scopeDigest,
 		},
@@ -131,6 +150,19 @@ func (b *Broker) Credentials(ctx context.Context, inv core.Invocation, d core.De
 	return aws.CredentialsProviderFunc(func(context.Context) (aws.Credentials, error) {
 		return creds, nil
 	}), nil
+}
+
+func (b *Broker) roleARNFor(inv core.Invocation) (string, error) {
+	if !b.useRiskRoles {
+		return b.roleARN, nil
+	}
+	if inv.Tool.RiskClass == core.RiskClassReadOnly {
+		return b.roleARN, nil
+	}
+	if b.mutateRoleARN == "" {
+		return "", errors.New("broker: mutate role ARN is required for mutating invocation")
+	}
+	return b.mutateRoleARN, nil
 }
 
 // checkBindings is the defence-in-depth guard (design §8): the broker

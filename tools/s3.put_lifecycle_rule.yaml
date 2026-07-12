@@ -1,0 +1,47 @@
+tool: s3.put_lifecycle_rule
+version: 1
+title: Put S3 lifecycle rule
+description: Put or replace one lifecycle rule on an S3 bucket.
+risk_class: mutating
+input_schema:
+  type: object
+  required:
+    - account
+    - region
+    - bucket
+    - rule_id
+    - prefix
+    - expiration_days
+  properties:
+    account:
+      type: string
+      pattern: "^[0-9]{12}$"
+    region:
+      type: string
+      pattern: "^[a-z]{2}-[a-z]+-[0-9]$"
+    bucket:
+      type: string
+      minLength: 3
+      maxLength: 63
+    rule_id:
+      type: string
+      minLength: 1
+      maxLength: 255
+    prefix:
+      type: string
+      maxLength: 1024
+    expiration_days:
+      type: integer
+      minimum: 1
+      maximum: 3650
+bindings:
+  aws:
+    operation: s3.PutBucketLifecycleConfiguration
+    permissions:
+      - s3:PutLifecycleConfiguration
+      - s3:GetLifecycleConfiguration
+    resource_arns:
+      - "*"
+constraints:
+  timeout_seconds: 60
+  rate_per_session_per_min: 10

@@ -1,0 +1,50 @@
+tool: cloudformation.update_stack
+version: 1
+title: Update CloudFormation stack
+description: Update a stack with a template URL and optional parameter overrides.
+risk_class: destructive
+input_schema:
+  type: object
+  required:
+    - account
+    - region
+    - stack_name
+    - template_url
+  properties:
+    account:
+      type: string
+      pattern: "^[0-9]{12}$"
+    region:
+      type: string
+      pattern: "^[a-z]{2}-[a-z]+-[0-9]$"
+    stack_name:
+      type: string
+      minLength: 1
+      maxLength: 255
+    template_url:
+      type: string
+      minLength: 1
+      maxLength: 2048
+    parameters:
+      type: object
+      additionalProperties:
+        type: string
+    capabilities:
+      type: array
+      maxItems: 3
+      items:
+        enum:
+          - CAPABILITY_IAM
+          - CAPABILITY_NAMED_IAM
+          - CAPABILITY_AUTO_EXPAND
+bindings:
+  aws:
+    operation: cloudformation.UpdateStack
+    permissions:
+      - cloudformation:UpdateStack
+      - cloudformation:DescribeStacks
+    resource_arns:
+      - "*"
+constraints:
+  timeout_seconds: 120
+  rate_per_session_per_min: 5

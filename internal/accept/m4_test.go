@@ -90,6 +90,10 @@ func (fakeEC2) DescribeInstances(context.Context, *ec2.DescribeInstancesInput, .
 	}}}, nil
 }
 
+func (fakeEC2) RebootInstances(context.Context, *ec2.RebootInstancesInput, ...func(*ec2.Options)) (*ec2.RebootInstancesOutput, error) {
+	return &ec2.RebootInstancesOutput{}, nil
+}
+
 type fakeIAM struct{}
 
 func (fakeIAM) GetRole(context.Context, *iam.GetRoleInput, ...func(*iam.Options)) (*iam.GetRoleOutput, error) {

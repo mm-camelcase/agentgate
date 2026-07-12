@@ -1,0 +1,32 @@
+tool: ec2.reboot_instance
+version: 1
+title: Reboot EC2 instance
+description: Reboot one EC2 instance in one account and region.
+risk_class: mutating
+input_schema:
+  type: object
+  required:
+    - account
+    - region
+    - instance_id
+  properties:
+    account:
+      type: string
+      pattern: "^[0-9]{12}$"
+    region:
+      type: string
+      pattern: "^[a-z]{2}-[a-z]+-[0-9]$"
+    instance_id:
+      type: string
+      pattern: "^i-[a-f0-9]{8,17}$"
+bindings:
+  aws:
+    operation: ec2.RebootInstances
+    permissions:
+      - ec2:RebootInstances
+      - ec2:DescribeInstances
+    resource_arns:
+      - "*"
+constraints:
+  timeout_seconds: 60
+  rate_per_session_per_min: 10

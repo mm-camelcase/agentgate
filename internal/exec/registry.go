@@ -37,16 +37,20 @@ type Registry struct {
 func New(clients Clients, stsRegion string, clock core.Clock) *Registry {
 	r := &Registry{clients: clients, stsRegion: stsRegion, clock: clock}
 	r.table = map[string]entry{
-		"sts.GetCallerIdentity":          {run: execWhoami, global: true},
-		"s3.ListBuckets":                 {run: execListBuckets, global: true},
-		"s3.GetBucketInfo":               {run: execGetBucketInfo},
-		"ec2.DescribeInstances":          {run: execDescribeInstances},
-		"ecs.DescribeServices":           {run: execDescribeServices},
-		"logs.FilterLogEvents":           {run: execLogsTail},
-		"cloudwatch.GetMetricStatistics": {run: execGetMetrics},
-		"iam.GetRole":                    {run: execGetRole, global: true},
-		"ce.GetCostAndUsage":             {run: execDailySpend, global: true},
-		"cloudformation.DescribeStacks":  {run: execDescribeStacks},
+		"sts.GetCallerIdentity":              {run: execWhoami, global: true},
+		"s3.ListBuckets":                     {run: execListBuckets, global: true},
+		"s3.GetBucketInfo":                   {run: execGetBucketInfo},
+		"ec2.DescribeInstances":              {run: execDescribeInstances},
+		"ec2.RebootInstances":                {run: execRebootInstance},
+		"ecs.DescribeServices":               {run: execDescribeServices},
+		"ecs.UpdateService":                  {run: execRestartService},
+		"logs.FilterLogEvents":               {run: execLogsTail},
+		"cloudwatch.GetMetricStatistics":     {run: execGetMetrics},
+		"iam.GetRole":                        {run: execGetRole, global: true},
+		"ce.GetCostAndUsage":                 {run: execDailySpend, global: true},
+		"cloudformation.DescribeStacks":      {run: execDescribeStacks},
+		"cloudformation.UpdateStack":         {run: execUpdateStack},
+		"s3.PutBucketLifecycleConfiguration": {run: execPutLifecycleRule},
 	}
 	return r
 }
@@ -134,6 +138,20 @@ func argStringSlice(args map[string]any, key string) []string {
 	for _, item := range items {
 		if s, ok := item.(string); ok {
 			out = append(out, s)
+		}
+	}
+	return out
+}
+
+func argStringMap(args map[string]any, key string) map[string]string {
+	items, ok := args[key].(map[string]any)
+	if !ok {
+		return nil
+	}
+	out := make(map[string]string, len(items))
+	for itemKey, item := range items {
+		if s, ok := item.(string); ok {
+			out[itemKey] = s
 		}
 	}
 	return out

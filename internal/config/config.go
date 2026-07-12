@@ -16,21 +16,24 @@ var (
 )
 
 type Config struct {
-	DataDir        string                   `yaml:"data_dir"`
-	LogLevel       string                   `yaml:"log_level"`
-	AgentID        string                   `yaml:"agent_id"`
-	UserID         string                   `yaml:"user_id"`
-	ToolsDir       string                   `yaml:"tools_dir"`
-	PoliciesDir    string                   `yaml:"policies_dir"`
-	GatewayAccount string                   `yaml:"gateway_account"`
-	Accounts       map[string]AccountConfig `yaml:"accounts"`
-	DefaultAccount string                   `yaml:"default_account"`
-	DefaultRegion  string                   `yaml:"default_region"`
-	AWS            AWSConfig                `yaml:"aws"`
+	DataDir                string                   `yaml:"data_dir"`
+	LogLevel               string                   `yaml:"log_level"`
+	AgentID                string                   `yaml:"agent_id"`
+	UserID                 string                   `yaml:"user_id"`
+	ToolsDir               string                   `yaml:"tools_dir"`
+	PoliciesDir            string                   `yaml:"policies_dir"`
+	GatewayAccount         string                   `yaml:"gateway_account"`
+	Accounts               map[string]AccountConfig `yaml:"accounts"`
+	DefaultAccount         string                   `yaml:"default_account"`
+	DefaultRegion          string                   `yaml:"default_region"`
+	ApprovalTTLSeconds     int                      `yaml:"approval_ttl_seconds"`
+	ApprovalPollIntervalMS int                      `yaml:"approval_poll_interval_ms"`
+	AWS                    AWSConfig                `yaml:"aws"`
 }
 
 type AWSConfig struct {
 	ReadonlyRoleARN string `yaml:"readonly_role_arn"`
+	MutateRoleARN   string `yaml:"mutate_role_arn"`
 	STSRegion       string `yaml:"sts_region"`
 	ExternalID      string `yaml:"external_id"`
 }
@@ -51,12 +54,14 @@ func Load(path string) (Config, error) {
 	defer file.Close()
 
 	cfg := Config{
-		DataDir:     ".agentgate",
-		LogLevel:    "info",
-		AgentID:     "codex",
-		UserID:      "local-user",
-		ToolsDir:    "tools",
-		PoliciesDir: "policies",
+		DataDir:                ".agentgate",
+		LogLevel:               "info",
+		AgentID:                "codex",
+		UserID:                 "local-user",
+		ToolsDir:               "tools",
+		PoliciesDir:            "policies",
+		ApprovalTTLSeconds:     900,
+		ApprovalPollIntervalMS: 1000,
 	}
 
 	decoder := yaml.NewDecoder(file)
@@ -104,6 +109,15 @@ func (c Config) Validate() error {
 	}
 	if c.AWS.ReadonlyRoleARN != "" && !roleARNPattern.MatchString(c.AWS.ReadonlyRoleARN) {
 		return fmt.Errorf("validate config: aws.readonly_role_arn %q is not an IAM role ARN", c.AWS.ReadonlyRoleARN)
+	}
+	if c.AWS.MutateRoleARN != "" && !roleARNPattern.MatchString(c.AWS.MutateRoleARN) {
+		return fmt.Errorf("validate config: aws.mutate_role_arn %q is not an IAM role ARN", c.AWS.MutateRoleARN)
+	}
+	if c.ApprovalTTLSeconds <= 0 {
+		return fmt.Errorf("validate config: approval_ttl_seconds must be positive")
+	}
+	if c.ApprovalPollIntervalMS <= 0 {
+		return fmt.Errorf("validate config: approval_poll_interval_ms must be positive")
 	}
 	switch c.LogLevel {
 	case "debug", "info", "warn", "error":

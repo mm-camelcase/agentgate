@@ -3,10 +3,12 @@ package exec
 import (
 	"context"
 	"errors"
+	"sort"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/cloudformation"
+	cfntypes "github.com/aws/aws-sdk-go-v2/service/cloudformation/types"
 	"github.com/aws/aws-sdk-go-v2/service/cloudwatch"
 	cwtypes "github.com/aws/aws-sdk-go-v2/service/cloudwatch/types"
 	"github.com/aws/aws-sdk-go-v2/service/cloudwatchlogs"
@@ -16,7 +18,9 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/ecs"
 	"github.com/aws/aws-sdk-go-v2/service/iam"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
+	s3types "github.com/aws/aws-sdk-go-v2/service/s3/types"
 	"github.com/aws/aws-sdk-go-v2/service/sts"
+	"github.com/aws/smithy-go"
 )
 
 // Curated output shapes (D4.3): pick fields explicitly, never dump raw SDK
@@ -133,6 +137,22 @@ func execDescribeInstances(ctx context.Context, r *Registry, cfg aws.Config, arg
 	return map[string]any{"instances": instances}, nil
 }
 
+func execRebootInstance(ctx context.Context, r *Registry, cfg aws.Config, args map[string]any) (any, error) {
+	if r.clients.EC2 == nil {
+		return nil, errors.New("ec2 client not configured")
+	}
+	instanceID := argString(args, "instance_id")
+	if _, err := r.clients.EC2(cfg).RebootInstances(ctx, &ec2.RebootInstancesInput{
+		InstanceIds: []string{instanceID},
+	}); err != nil {
+		return nil, err
+	}
+	return map[string]any{
+		"reboot_requested": true,
+		"instance_id":      instanceID,
+	}, nil
+}
+
 func execDescribeServices(ctx context.Context, r *Registry, cfg aws.Config, args map[string]any) (any, error) {
 	if r.clients.ECS == nil {
 		return nil, errors.New("ecs client not configured")
@@ -156,6 +176,90 @@ func execDescribeServices(ctx context.Context, r *Registry, cfg aws.Config, args
 		})
 	}
 	return map[string]any{"services": services}, nil
+}
+
+func execRestartService(ctx context.Context, r *Registry, cfg aws.Config, args map[string]any) (any, error) {
+	if r.clients.ECS == nil {
+		return nil, errors.New("ecs client not configured")
+	}
+	cluster := argString(args, "cluster")
+	serviceName := argString(args, "service")
+	out, err := r.clients.ECS(cfg).UpdateService(ctx, &ecs.UpdateServiceInput{
+		Cluster:            aws.String(cluster),
+		Service:            aws.String(serviceName),
+		ForceNewDeployment: true,
+	})
+	if err != nil {
+		return nil, err
+	}
+	result := map[string]any{
+		"restart_requested": true,
+		"cluster":           cluster,
+		"service":           serviceName,
+	}
+	if out.Service != nil {
+		result["status"] = aws.ToString(out.Service.Status)
+		result["desired"] = out.Service.DesiredCount
+		result["running"] = out.Service.RunningCount
+		result["pending"] = out.Service.PendingCount
+		result["task_definition"] = aws.ToString(out.Service.TaskDefinition)
+	}
+	return result, nil
+}
+
+func execPutLifecycleRule(ctx context.Context, r *Registry, cfg aws.Config, args map[string]any) (any, error) {
+	if r.clients.S3 == nil {
+		return nil, errors.New("s3 client not configured")
+	}
+	client := r.clients.S3(cfg)
+	bucket := argString(args, "bucket")
+	ruleID := argString(args, "rule_id")
+	prefix := argString(args, "prefix")
+	expirationDays := int32(argInt(args, "expiration_days", 0))
+
+	var rules []s3types.LifecycleRule
+	current, err := client.GetBucketLifecycleConfiguration(ctx, &s3.GetBucketLifecycleConfigurationInput{
+		Bucket: aws.String(bucket),
+	})
+	if err != nil {
+		if !apiErrorCode(err, "NoSuchLifecycleConfiguration") {
+			return nil, err
+		}
+	} else {
+		rules = append(rules, current.Rules...)
+	}
+	kept := rules[:0]
+	for _, rule := range rules {
+		if aws.ToString(rule.ID) == ruleID {
+			continue
+		}
+		kept = append(kept, rule)
+	}
+	rules = append(kept, s3types.LifecycleRule{
+		ID:     aws.String(ruleID),
+		Status: s3types.ExpirationStatusEnabled,
+		Filter: &s3types.LifecycleRuleFilter{
+			Prefix: aws.String(prefix),
+		},
+		Expiration: &s3types.LifecycleExpiration{
+			Days: aws.Int32(expirationDays),
+		},
+	})
+	if _, err := client.PutBucketLifecycleConfiguration(ctx, &s3.PutBucketLifecycleConfigurationInput{
+		Bucket: aws.String(bucket),
+		LifecycleConfiguration: &s3types.BucketLifecycleConfiguration{
+			Rules: rules,
+		},
+	}); err != nil {
+		return nil, err
+	}
+	return map[string]any{
+		"bucket":          bucket,
+		"rule_id":         ruleID,
+		"prefix":          prefix,
+		"expiration_days": expirationDays,
+		"rule_count":      len(rules),
+	}, nil
 }
 
 func execLogsTail(ctx context.Context, r *Registry, cfg aws.Config, args map[string]any) (any, error) {
@@ -344,4 +448,48 @@ func execDescribeStacks(ctx context.Context, r *Registry, cfg aws.Config, args m
 		stacks = append(stacks, entry)
 	}
 	return map[string]any{"stacks": stacks}, nil
+}
+
+func execUpdateStack(ctx context.Context, r *Registry, cfg aws.Config, args map[string]any) (any, error) {
+	if r.clients.CloudFormation == nil {
+		return nil, errors.New("cloudformation client not configured")
+	}
+	input := &cloudformation.UpdateStackInput{
+		StackName:   aws.String(argString(args, "stack_name")),
+		TemplateURL: aws.String(argString(args, "template_url")),
+	}
+	if params := argStringMap(args, "parameters"); len(params) > 0 {
+		keys := make([]string, 0, len(params))
+		for key := range params {
+			keys = append(keys, key)
+		}
+		sort.Strings(keys)
+		input.Parameters = make([]cfntypes.Parameter, 0, len(keys))
+		for _, key := range keys {
+			input.Parameters = append(input.Parameters, cfntypes.Parameter{
+				ParameterKey:   aws.String(key),
+				ParameterValue: aws.String(params[key]),
+			})
+		}
+	}
+	if caps := argStringSlice(args, "capabilities"); len(caps) > 0 {
+		input.Capabilities = make([]cfntypes.Capability, 0, len(caps))
+		for _, cap := range caps {
+			input.Capabilities = append(input.Capabilities, cfntypes.Capability(cap))
+		}
+	}
+	out, err := r.clients.CloudFormation(cfg).UpdateStack(ctx, input)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{
+		"stack_name":   argString(args, "stack_name"),
+		"stack_id":     aws.ToString(out.StackId),
+		"operation_id": aws.ToString(out.OperationId),
+	}, nil
+}
+
+func apiErrorCode(err error, code string) bool {
+	var apiErr smithy.APIError
+	return errors.As(err, &apiErr) && apiErr.ErrorCode() == code
 }

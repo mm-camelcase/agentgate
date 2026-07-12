@@ -11,6 +11,10 @@ type Store interface {
 	AppendAudit(ctx context.Context, e AuditEvent) error
 	LatestAuditHash(ctx context.Context) ([]byte, error)
 	QueryAudit(ctx context.Context, q AuditQuery) ([]AuditEvent, error)
+	CreateApproval(ctx context.Context, a Approval, e AuditEvent) error
+	ResolveApproval(ctx context.Context, id string, r ApprovalResolution, e AuditEvent) (Approval, error)
+	GetApproval(ctx context.Context, id string) (Approval, bool, error)
+	ListApprovals(ctx context.Context, status string, limit int) ([]Approval, error)
 }
 
 type Catalog interface {

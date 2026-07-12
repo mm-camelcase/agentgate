@@ -11,7 +11,10 @@ accounts:
   "210987654321":
     env: prod
 default_region: eu-west-1
+approval_ttl_seconds: 900
+approval_poll_interval_ms: 1000
 aws:
   readonly_role_arn: arn:aws:iam::123456789012:role/awsgw-readonly
+  mutate_role_arn: arn:aws:iam::123456789012:role/awsgw-mutate
   sts_region: eu-west-1
   # external_id: optional-shared-secret
