@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"strings"
 	"sync"
 	"time"
 
@@ -26,10 +27,13 @@ type Server struct {
 
 	server *sdk.Server
 
+	policyHash string
+
 	mu             sync.Mutex
 	entropy        io.Reader
 	sessionOpened  map[string]time.Time
 	sessionLimiter map[string]*rateCounter
+	sessionDenials map[string]int
 }
 
 type Session struct {
@@ -49,9 +53,14 @@ func NewServer(cfg config.Config, catalog core.Catalog, policy core.PolicyEngine
 		policy:         policy,
 		auditor:        auditor,
 		clock:          clock,
+		policyHash:     "unknown",
 		entropy:        ulid.Monotonic(rand.Reader, 0),
 		sessionOpened:  map[string]time.Time{},
 		sessionLimiter: map[string]*rateCounter{},
+		sessionDenials: map[string]int{},
+	}
+	if hasher, ok := policy.(interface{ BundleHash() string }); ok {
+		g.policyHash = hasher.BundleHash()
 	}
 
 	s := sdk.NewServer(&sdk.Implementation{Name: "agentgate", Version: "dev"}, &sdk.ServerOptions{
@@ -169,6 +178,12 @@ func (g *Server) initialized(ctx context.Context, req *sdk.InitializedRequest) {
 func (g *Server) recordSessionClosed(ctx context.Context, sessionID string) error {
 	g.mu.Lock()
 	delete(g.sessionOpened, sessionID)
+	delete(g.sessionDenials, sessionID)
+	for key := range g.sessionLimiter {
+		if strings.HasPrefix(key, sessionID+":") {
+			delete(g.sessionLimiter, key)
+		}
+	}
 	g.mu.Unlock()
 
 	_, err := g.auditor.Record(ctx, core.AuditEvent{
@@ -222,8 +237,8 @@ func (g *Server) listTools(ctx context.Context, next sdk.MethodHandler, method s
 		if !ok {
 			continue
 		}
-		decision, err := g.policy.Evaluate(ctx, g.policyInput(req.GetSession().ID(), def, ""))
-		if err == nil && decision.Effect == core.DecisionAllow {
+		decision, err := g.policy.Evaluate(ctx, g.policyInput(req.GetSession().ID(), def, "", nil))
+		if err == nil && (decision.Effect == core.DecisionAllow || decision.Effect == core.DecisionRequireApproval) {
 			filtered.Tools = append(filtered.Tools, tool)
 		}
 	}
@@ -259,7 +274,7 @@ func (g *Server) toolHandler(tool core.ToolDef) sdk.ToolHandler {
 			decision := core.Decision{
 				Effect:           core.DecisionDeny,
 				ReasonClass:      "not_permitted",
-				PolicyBundleHash: "stub",
+				PolicyBundleHash: g.policyHash,
 				ErrorClass:       "rate_limited",
 			}
 			if err := g.recordDecision(ctx, req.Session.ID(), correlationID, tool, decision); err != nil {
@@ -268,12 +283,12 @@ func (g *Server) toolHandler(tool core.ToolDef) sdk.ToolHandler {
 			return g.toolError(decision.ReasonClass), nil
 		}
 
-		decision, err := g.policy.Evaluate(ctx, g.policyInput(req.Session.ID(), tool, argsDigest))
+		decision, err := g.policy.Evaluate(ctx, g.policyInput(req.Session.ID(), tool, argsDigest, rawArgs))
 		if err != nil {
 			decision = core.Decision{
 				Effect:           core.DecisionDeny,
 				ReasonClass:      "guardrail",
-				PolicyBundleHash: "stub",
+				PolicyBundleHash: g.policyHash,
 				ErrorClass:       "policy_error",
 			}
 		}
@@ -327,7 +342,7 @@ func (g *Server) unknownTool(ctx context.Context, sessionID string, params *sdk.
 	decision := core.Decision{
 		Effect:           core.DecisionDeny,
 		ReasonClass:      "not_permitted",
-		PolicyBundleHash: "stub",
+		PolicyBundleHash: g.policyHash,
 		ErrorClass:       "unknown_tool",
 	}
 	if err := g.recordDecision(ctx, sessionID, correlationID, tool, decision); err != nil {
@@ -386,6 +401,11 @@ func (g *Server) recordDecision(ctx context.Context, sessionID, correlationID st
 		},
 		Payload: mustJSONMap(decision),
 	})
+	if err == nil && decision.Effect != core.DecisionAllow {
+		g.mu.Lock()
+		g.sessionDenials[sessionID]++
+		g.mu.Unlock()
+	}
 	return err
 }
 
@@ -422,12 +442,13 @@ func (g *Server) recordExecutionCompleted(ctx context.Context, sessionID, correl
 	return err
 }
 
-func (g *Server) policyInput(sessionID string, tool core.ToolDef, argsDigest string) core.PolicyInput {
+func (g *Server) policyInput(sessionID string, tool core.ToolDef, argsDigest string, rawArgs json.RawMessage) core.PolicyInput {
 	openedAt := g.clock.Now().UTC()
 	g.mu.Lock()
 	if t, ok := g.sessionOpened[sessionID]; ok {
 		openedAt = t
 	}
+	priorDenials := g.sessionDenials[sessionID]
 	g.mu.Unlock()
 
 	return core.PolicyInput{
@@ -437,8 +458,9 @@ func (g *Server) policyInput(sessionID string, tool core.ToolDef, argsDigest str
 		},
 		User: core.PolicyUser{ID: g.cfg.UserID},
 		Session: core.PolicySession{
-			ID:       sessionID,
-			OpenedAt: openedAt.Format(time.RFC3339Nano),
+			ID:           sessionID,
+			OpenedAt:     openedAt.Format(time.RFC3339Nano),
+			PriorDenials: priorDenials,
 		},
 		Tool: core.PolicyTool{
 			Name:        tool.Tool,
@@ -446,9 +468,33 @@ func (g *Server) policyInput(sessionID string, tool core.ToolDef, argsDigest str
 			RiskClass:   tool.RiskClass,
 			Permissions: permissions(tool),
 		},
-		Target:     core.PolicyTarget{Env: "unknown"},
+		Target:     g.resolveTarget(rawArgs),
 		ArgsDigest: argsDigest,
 		Now:        g.clock.Now().UTC().Format(time.RFC3339Nano),
+	}
+}
+
+// resolveTarget reads account/region from already-validated args when the
+// tool declares them, else falls back to config defaults; env comes from the
+// account→env map (schemas/policy-input.md).
+func (g *Server) resolveTarget(rawArgs json.RawMessage) core.PolicyTarget {
+	account := g.cfg.DefaultAccount
+	region := g.cfg.DefaultRegion
+	if len(rawArgs) > 0 {
+		var args map[string]any
+		if err := json.Unmarshal(rawArgs, &args); err == nil {
+			if v, ok := args["account"].(string); ok && v != "" {
+				account = v
+			}
+			if v, ok := args["region"].(string); ok && v != "" {
+				region = v
+			}
+		}
+	}
+	return core.PolicyTarget{
+		Account: account,
+		Region:  region,
+		Env:     g.cfg.EnvForAccount(account),
 	}
 }
 

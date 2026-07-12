@@ -4,18 +4,29 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"regexp"
 	"strings"
 
 	"gopkg.in/yaml.v3"
 )
 
+var accountIDPattern = regexp.MustCompile(`^[0-9]{12}$`)
+
 type Config struct {
-	DataDir     string   `yaml:"data_dir"`
-	LogLevel    string   `yaml:"log_level"`
-	AgentID     string   `yaml:"agent_id"`
-	UserID      string   `yaml:"user_id"`
-	ToolsDir    string   `yaml:"tools_dir"`
-	M2Allowlist []string `yaml:"m2_allowlist"`
+	DataDir        string                   `yaml:"data_dir"`
+	LogLevel       string                   `yaml:"log_level"`
+	AgentID        string                   `yaml:"agent_id"`
+	UserID         string                   `yaml:"user_id"`
+	ToolsDir       string                   `yaml:"tools_dir"`
+	PoliciesDir    string                   `yaml:"policies_dir"`
+	GatewayAccount string                   `yaml:"gateway_account"`
+	Accounts       map[string]AccountConfig `yaml:"accounts"`
+	DefaultAccount string                   `yaml:"default_account"`
+	DefaultRegion  string                   `yaml:"default_region"`
+}
+
+type AccountConfig struct {
+	Env string `yaml:"env"`
 }
 
 func Load(path string) (Config, error) {
@@ -35,7 +46,7 @@ func Load(path string) (Config, error) {
 		AgentID:     "codex",
 		UserID:      "local-user",
 		ToolsDir:    "tools",
-		M2Allowlist: []string{},
+		PoliciesDir: "policies",
 	}
 
 	decoder := yaml.NewDecoder(file)
@@ -62,10 +73,38 @@ func (c Config) Validate() error {
 	if strings.TrimSpace(c.ToolsDir) == "" {
 		return errors.New("validate config: tools_dir is required")
 	}
+	if strings.TrimSpace(c.PoliciesDir) == "" {
+		return errors.New("validate config: policies_dir is required")
+	}
+	if c.GatewayAccount != "" && !accountIDPattern.MatchString(c.GatewayAccount) {
+		return fmt.Errorf("validate config: gateway_account %q is not a 12-digit account ID", c.GatewayAccount)
+	}
+	if c.DefaultAccount != "" && !accountIDPattern.MatchString(c.DefaultAccount) {
+		return fmt.Errorf("validate config: default_account %q is not a 12-digit account ID", c.DefaultAccount)
+	}
+	for account, entry := range c.Accounts {
+		if !accountIDPattern.MatchString(account) {
+			return fmt.Errorf("validate config: accounts key %q is not a 12-digit account ID", account)
+		}
+		switch entry.Env {
+		case "dev", "staging", "prod":
+		default:
+			return fmt.Errorf("validate config: accounts[%s].env %q must be dev, staging, or prod", account, entry.Env)
+		}
+	}
 	switch c.LogLevel {
 	case "debug", "info", "warn", "error":
 		return nil
 	default:
 		return fmt.Errorf("validate config: unsupported log_level %q", c.LogLevel)
 	}
+}
+
+// EnvForAccount maps a target account to its environment tag; unmapped
+// accounts are "unknown", which baseline policy treats as prod-equivalent.
+func (c Config) EnvForAccount(account string) string {
+	if entry, ok := c.Accounts[account]; ok {
+		return entry.Env
+	}
+	return "unknown"
 }
