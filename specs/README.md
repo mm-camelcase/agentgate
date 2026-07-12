@@ -15,9 +15,12 @@ in `schemas/`, **the schema wins** — stop and reconcile before coding.
 | M4 — Broker + real read-only execution | `M4-broker-execution.md` | ⬜ next |
 | M5 — Approvals + first mutating tools | `M5-approvals.md` | ⬜ |
 | M6 — Compose mode + AWS deploy | `M6-compose-deploy.md` | ⬜ |
+| M7–M12 — Phase 2 (identity, policy CM, approvals v2, catalogue depth, hardening, evidence) | not specced — see `docs/phase-2-build-plan.md` | 🔮 |
 
 Update this table when a milestone lands. "The current milestone" in
-CLAUDE.md means the first ⬜ row.
+CLAUDE.md means the first ⬜ row. 🔮 rows have no spec yet: before starting
+one, WRITE ITS SPEC FIRST (see "Authoring a new spec" below) — never
+implement straight from a build plan.
 
 ## Rules for implementing a milestone (recap + specifics)
 
@@ -46,6 +49,47 @@ otherwise by the time you get there, take the default, note it in the
 milestone README (`README-M<n>.md`), and move on — decisions never block a
 build. If you must deviate from both the recommendation and the default,
 write down why in the milestone README.
+
+## Authoring a new spec (for M7+ and any phase beyond)
+
+The full project arc lives in three layers: `docs/design.md` (the
+architecture and threat model — the "why"), `docs/phase-<n>-build-plan.md`
+(milestone sketches — the "what, roughly"), and `specs/M<n>-*.md` (binding
+contracts — the "exactly what"). Specs M1–M6 are the house style; M3–M5 are
+the best models to imitate. To turn a build-plan milestone into a spec:
+
+1. **Sections, in order:** Goal (one paragraph, ends with the demo) · In
+   scope (exhaustive: packages, types, config keys, CLI contracts, docs) ·
+   Out of scope (name the tempting adjacent work explicitly) · Open
+   decisions · Acceptance tests (numbered, concrete inputs => observable
+   outputs) · Manual verification (`README-M<n>.md` contents) · Definition
+   of done (`make check` + the demo).
+2. **Schemas first.** Any new persistent entity or shared shape gets a
+   `schemas/*.md` file in the same change (model: `schemas/approval.md`),
+   and the spec defers to it. New audit event types, new `Store`/interface
+   methods, and amendments to earlier milestones' work must be granted
+   *explicitly* in the spec — implementers may not infer them.
+3. **Open decisions carry defaults.** Format: `D<milestone>.<n>` — options,
+   recommendation, and a default that never blocks a build. Genuinely
+   owner-only choices (spend money, expose a port to the internet, relax a
+   security rule) get a default of "don't, and document what's missing".
+4. **Acceptance tests are the spec's teeth.** Every security rule the
+   milestone touches gets a test (leakage greps, fail-closed paths,
+   same-transaction properties). No sleeps; fake clocks/ticks; no real AWS
+   or network — fakes behind narrow interfaces.
+5. **Scope discipline.** One milestone per spec; if the build-plan paragraph
+   is too big to spec crisply, split it into M<n>a/M<n>b rather than
+   hand-waving. Anything from a later milestone that leaks in must be
+   listed under Out of scope by name.
+6. **Honour the invariants everywhere:** CLAUDE.md security rules 1–5,
+   deny-by-default, injected Clock, ULIDs, no cgo, wrap errors, and the
+   design doc's structural promises (no code path returns credentials to an
+   agent; audit write failure = operation failure; risk class can only be
+   restricted by policy, never downgraded).
+
+Then add the milestone row to the table above, and update the row of the
+build plan it came from if reality diverged (build plans are context and
+may be corrected; specs and schemas may not be silently corrected).
 
 ## Environment note for remote/CI sessions
 
