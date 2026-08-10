@@ -1,9 +1,11 @@
 # awsgw — AI Cloud Governance Gateway
 
-A governance gateway between AI coding agents (Codex, Codex) and AWS.
-Agents hold NO cloud credentials. They invoke catalogued tools over MCP; the
-gateway evaluates policy, obtains human approval for mutating actions, executes
-via short-lived STS credentials, and writes a hash-chained audit log.
+A governance gateway between AI coding agents (Codex, Claude Code, and local
+shell-oriented agents) and AWS. Agents hold NO cloud credentials. They invoke
+catalogued tools through the gateway's MCP server or the local `agentgate tools`
+CLI adapter; both paths must use the same invocation pipeline. The gateway
+evaluates policy, obtains human approval for mutating actions, executes via
+short-lived STS credentials, and writes a hash-chained audit log.
 
 Read before coding:
 - `docs/design.md` — full architecture (context, not contract)
@@ -31,6 +33,18 @@ Read before coding:
   invocation's ULID.
 - Tests: table-driven, `go test ./...` must pass with `-race`. Each milestone
   spec defines acceptance tests in `internal/accept/` that must pass verbatim.
+
+## Agent access
+
+- MCP remains the first-class protocol path: `agentgate serve --stdio`.
+- Local agents that prefer shell commands may use the CLI adapter:
+  `agentgate tools list`, `agentgate tools show <tool>`, and
+  `agentgate tools call <tool> --json '{}'` or `--file args.json`.
+- Agents must never call `aws` directly. Cloud access goes through MCP or
+  `agentgate tools call` so schema validation, policy, approvals, brokered
+  credentials, execution controls, and audit all remain in force.
+- Do not add a second execution path for the CLI. CLI, MCP, and future HTTP
+  adapters should delegate to `internal/invoke` for the request lifecycle.
 
 ## Security rules (non-negotiable, apply to every milestone)
 
@@ -68,6 +82,10 @@ type PolicyEngine interface {    // internal/policy (M3; stub in M2 returns DENY
 
 type Broker interface {          // internal/broker (M4; absent before)
     Credentials(ctx context.Context, inv core.Invocation, d core.Decision) (aws.CredentialsProvider, error)
+}
+
+type Executor interface {        // internal/exec
+    Execute(ctx context.Context, inv core.Invocation, creds aws.CredentialsProvider) (core.ExecResult, error)
 }
 ```
 
