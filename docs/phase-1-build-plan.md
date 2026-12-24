@@ -79,7 +79,7 @@ Embedded OPA. Context object: `{agent, tool, risk_class, account, region, env_ta
 **M4 — Broker + real execution, read-only tools (week 3).**
 STS AssumeRole into a `awsgw-readonly` role you create (attach `ReadOnlyAccess` minus sensitive services), inline session policy generated from the tool's declared permissions ∩ policy scope, 15-min TTL, session name = correlation ID. Execute via AWS SDK, apply output redaction (strip anything matching secret patterns, cap at 256KB). Starter tool set (~10 tools):
 `s3.list_buckets`, `s3.get_bucket_info`, `ec2.describe_instances`, `ecs.describe_services`, `logs.tail`, `cloudwatch.get_metrics`, `iam.get_role` (read), `cost.get_daily_spend`, `sts.whoami`, `cloudformation.describe_stacks`.
-*Demo: Claude Code diagnoses your real `acme-dev`-style bucket with zero credentials in its environment; CloudTrail shows the correlation ID.*
+*Demo: Claude Code diagnoses a real dev bucket of your own with zero credentials in its environment; CloudTrail shows the correlation ID.*
 
 **M5 — Approval flow + first mutating tools (week 4). The payoff milestone.**
 Pending queue with frozen, content-hashed args and 15-min TTL→deny. Two approval channels (§5). Add 3–4 mutating tools with tight blast radius: `ecs.restart_service`, `ec2.reboot_instance`, `s3.put_lifecycle_rule`, `cloudformation.update_stack` (destructive class). Separate `awsgw-mutate` IAM role, assumed only post-approval. *Demo: ask Claude Code to restart a service; it pauses; you approve; it proceeds — the whole point of the project in one demo.*
