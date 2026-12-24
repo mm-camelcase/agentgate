@@ -85,6 +85,12 @@ func (b *Broker) Credentials(ctx context.Context, inv core.Invocation, d core.De
 		return nil, fmt.Errorf("broker: credential ttl %ds exceeds the %ds cap", ttl, MaxTTLSeconds)
 	}
 
+	// Last gate before STS: the role must live in the account the invocation
+	// targets. See ErrAccountBinding.
+	if err := checkAccountBinding(roleARN, inv.Target.Account); err != nil {
+		return nil, err
+	}
+
 	doc := SessionPolicyDocument(inv.Tool, d, inv.Target)
 	policyJSON, err := json.Marshal(doc)
 	if err != nil {
@@ -114,6 +120,9 @@ func (b *Broker) Credentials(ctx context.Context, inv core.Invocation, d core.De
 	if out.Credentials == nil || out.Credentials.AccessKeyId == nil ||
 		out.Credentials.SecretAccessKey == nil || out.Credentials.SessionToken == nil {
 		return nil, errors.New("broker: assume role returned incomplete credentials")
+	}
+	if err := checkAssumedRoleAccount(out, inv.Target.Account); err != nil {
+		return nil, err
 	}
 
 	if _, err := b.auditor.Record(ctx, core.AuditEvent{
