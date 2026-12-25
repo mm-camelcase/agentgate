@@ -5,6 +5,106 @@ run:
 
 linters:
   default: none
+  enable:
+    - depguard
+  settings:
+    depguard:
+      # The layering rules from AGENTS.md, outer to inner:
+      # cmd/agentgate -> internal/mcp -> internal/invoke -> components -> internal/audit -> internal/core.
+      # Each rule names the files it covers, what they may import from this
+      # repo, and how to fix a failure.
+      rules:
+        core:
+          list-mode: lax
+          files: ["**/internal/core/**"]
+          allow: [github.com/mm-camelcase/agentgate/internal/core]
+          deny:
+            - pkg: github.com/mm-camelcase/agentgate
+              desc: "internal/core is the bottom layer and imports nothing else in this repo. Move the shared type into core, or move this code outward."
+        leaves:
+          list-mode: lax
+          files: ["**/internal/config/**", "**/schemas/**", "**/internal/store/migrations/**"]
+          allow: [github.com/mm-camelcase/agentgate/internal/config, github.com/mm-camelcase/agentgate/schemas, github.com/mm-camelcase/agentgate/internal/store/migrations]
+          deny:
+            - pkg: github.com/mm-camelcase/agentgate
+              desc: "config, schemas and store/migrations are leaves and import nothing else in this repo. Pass the value in from the caller."
+        audit:
+          list-mode: lax
+          files: ["**/internal/audit/**"]
+          allow: [github.com/mm-camelcase/agentgate/internal/core, github.com/mm-camelcase/agentgate/internal/audit]
+          deny:
+            - pkg: github.com/mm-camelcase/agentgate
+              desc: "internal/audit imports core only. Everything else depends on audit, not the other way round."
+        approval:
+          list-mode: lax
+          files: ["**/internal/approval/**"]
+          allow: [github.com/mm-camelcase/agentgate/internal/core, github.com/mm-camelcase/agentgate/internal/audit, github.com/mm-camelcase/agentgate/internal/approval]
+          deny:
+            - pkg: github.com/mm-camelcase/agentgate
+              desc: "Components import core and audit only, never each other and never invoke, mcp or cmd. Depend on an interface in internal/core/contracts.go and let cmd/agentgate wire the real type."
+        broker:
+          list-mode: lax
+          files: ["**/internal/broker/**"]
+          allow: [github.com/mm-camelcase/agentgate/internal/core, github.com/mm-camelcase/agentgate/internal/audit, github.com/mm-camelcase/agentgate/internal/broker]
+          deny:
+            - pkg: github.com/mm-camelcase/agentgate
+              desc: "Components import core and audit only, never each other and never invoke, mcp or cmd. Depend on an interface in internal/core/contracts.go and let cmd/agentgate wire the real type."
+        catalog:
+          list-mode: lax
+          files: ["**/internal/catalog/**"]
+          allow: [github.com/mm-camelcase/agentgate/internal/core, github.com/mm-camelcase/agentgate/internal/audit, github.com/mm-camelcase/agentgate/internal/catalog, github.com/mm-camelcase/agentgate/schemas]
+          deny:
+            - pkg: github.com/mm-camelcase/agentgate
+              desc: "Components import core and audit only, never each other and never invoke, mcp or cmd. Depend on an interface in internal/core/contracts.go and let cmd/agentgate wire the real type."
+        exec:
+          list-mode: lax
+          files: ["**/internal/exec/**"]
+          allow: [github.com/mm-camelcase/agentgate/internal/core, github.com/mm-camelcase/agentgate/internal/audit, github.com/mm-camelcase/agentgate/internal/exec]
+          deny:
+            - pkg: github.com/mm-camelcase/agentgate
+              desc: "Components import core and audit only, never each other and never invoke, mcp or cmd. Depend on an interface in internal/core/contracts.go and let cmd/agentgate wire the real type."
+        policy:
+          list-mode: lax
+          files: ["**/internal/policy/**"]
+          allow: [github.com/mm-camelcase/agentgate/internal/core, github.com/mm-camelcase/agentgate/internal/audit, github.com/mm-camelcase/agentgate/internal/policy]
+          deny:
+            - pkg: github.com/mm-camelcase/agentgate
+              desc: "Components import core and audit only, never each other and never invoke, mcp or cmd. Depend on an interface in internal/core/contracts.go and let cmd/agentgate wire the real type."
+        store:
+          list-mode: lax
+          files: ["**/internal/store/sqlite/**"]
+          allow: [github.com/mm-camelcase/agentgate/internal/core, github.com/mm-camelcase/agentgate/internal/audit, github.com/mm-camelcase/agentgate/internal/store]
+          deny:
+            - pkg: github.com/mm-camelcase/agentgate
+              desc: "Components import core and audit only, never each other and never invoke, mcp or cmd. Depend on an interface in internal/core/contracts.go and let cmd/agentgate wire the real type."
+        invoke:
+          list-mode: lax
+          files: ["**/internal/invoke/**"]
+          deny:
+            - pkg: github.com/mm-camelcase/agentgate/internal/mcp
+              desc: "internal/invoke is the one request pipeline. Adapters call it. It must not know about them."
+            - pkg: github.com/mm-camelcase/agentgate/cmd
+              desc: "internal/invoke is the one request pipeline. Adapters call it. It must not know about them."
+        mcp:
+          list-mode: lax
+          files: ["**/internal/mcp/**"]
+          deny:
+            - pkg: github.com/mm-camelcase/agentgate/internal/exec
+              desc: "Adapters delegate to internal/invoke for the request lifecycle. Do not add a second execution path."
+            - pkg: github.com/mm-camelcase/agentgate/internal/broker
+              desc: "Adapters delegate to internal/invoke for the request lifecycle. Do not add a second execution path."
+            - pkg: github.com/mm-camelcase/agentgate/internal/policy
+              desc: "Adapters delegate to internal/invoke for the request lifecycle. Do not add a second execution path."
+            - pkg: github.com/mm-camelcase/agentgate/internal/catalog
+              desc: "Adapters delegate to internal/invoke for the request lifecycle. Do not add a second execution path."
+            - pkg: github.com/mm-camelcase/agentgate/internal/store
+              desc: "Adapters delegate to internal/invoke for the request lifecycle. Do not add a second execution path."
+        no-cgo:
+          list-mode: lax
+          files: ["$all"]
+          deny:
+            - pkg: github.com/mattn/go-sqlite3
+              desc: "No cgo anywhere in the module. Use modernc.org/sqlite."
 
 formatters:
   enable:
