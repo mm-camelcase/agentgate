@@ -3,8 +3,8 @@
 A governance gateway between AI coding agents (Claude Code, Codex) and cloud
 infrastructure. Agents hold no cloud credentials: they invoke catalogued tools
 over MCP; the gateway enforces policy, requires human approval for mutating
-actions, executes via short-lived scoped credentials, and records a
-hash-chained audit trail.
+actions outside accounts mapped as `dev`, executes via short-lived scoped
+credentials, and records a hash-chained audit trail.
 
 **Status:** M5 plus local agent CLI. M1-M5 are implemented and covered by
 acceptance tests; manual real-AWS demos are still recorded as operator steps

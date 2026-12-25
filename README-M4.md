@@ -32,10 +32,17 @@ Optional hardening: add a `Condition` requiring an `sts:ExternalId` and set
 ## 2. Configure
 
 ```yaml
+default_account: "<ACCOUNT>"
 aws:
   readonly_role_arn: arn:aws:iam::<ACCOUNT>:role/awsgw-readonly
   sts_region: eu-west-1
 ```
+
+The role must live in the account your calls name. The broker refuses to
+assume a role whose ARN account differs from the call's target account. The
+agent sees `broker_error` and the `EXECUTION_FAILED` audit event carries the
+reason. A tool with no `account` argument (`sts.whoami`) takes its target from
+`default_account`, so set that to the same account.
 
 Run the gateway where the AWS default credential chain works (env vars, SSO
 profile, or instance role). **Claude Code's own environment gets NO AWS

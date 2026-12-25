@@ -30,8 +30,10 @@ import (
 )
 
 const (
-	prodAccount   = "222222222222"
-	mutateRoleARN = "arn:aws:iam::111111111111:role/awsgw-mutate"
+	prodAccount = "222222222222"
+	// Mutating and destructive calls in this suite name prodAccount, so the
+	// mutate role lives there (see readonlyRoleARN in m4_test.go).
+	mutateRoleARN = "arn:aws:iam::" + prodAccount + ":role/awsgw-mutate"
 )
 
 type m5Executor struct {
@@ -63,6 +65,10 @@ func (e *m5Executor) count() int {
 
 type m5Options struct {
 	clientOptions *sdkmcp.ClientOptions
+	// mutateRoleARN overrides the default mutate role; assumedAccount is
+	// passed to the fake STS (see fakeSTS).
+	mutateRoleARN  string
+	assumedAccount string
 }
 
 type m5Harness struct {
@@ -72,6 +78,7 @@ type m5Harness struct {
 	serverSession *gatewaymcp.Session
 	coord         *gatewayapproval.Coordinator
 	executor      *m5Executor
+	sts           *fakeSTS
 	ticks         chan time.Time
 	clock         *core.FakeClock
 	closed        bool
@@ -96,8 +103,12 @@ func newM5Harness(t *testing.T, opts m5Options) *m5Harness {
 	if err != nil {
 		t.Fatalf("policy.New() error = %v", err)
 	}
-	stsFake := &fakeSTS{}
-	gatewayBroker, err := broker.NewWithRoles(stsFake, cat, auditor, readonlyRoleARN, mutateRoleARN, "")
+	mutateRole := opts.mutateRoleARN
+	if mutateRole == "" {
+		mutateRole = mutateRoleARN
+	}
+	stsFake := &fakeSTS{assumedAccount: opts.assumedAccount}
+	gatewayBroker, err := broker.NewWithRoles(stsFake, cat, auditor, readonlyRoleARN, mutateRole, "")
 	if err != nil {
 		t.Fatalf("broker.NewWithRoles() error = %v", err)
 	}
@@ -127,7 +138,7 @@ func newM5Harness(t *testing.T, opts m5Options) *m5Harness {
 		},
 		AWS: config.AWSConfig{
 			ReadonlyRoleARN: readonlyRoleARN,
-			MutateRoleARN:   mutateRoleARN,
+			MutateRoleARN:   mutateRole,
 			STSRegion:       "eu-west-1",
 		},
 	}
@@ -154,6 +165,7 @@ func newM5Harness(t *testing.T, opts m5Options) *m5Harness {
 		serverSession: serverSession,
 		coord:         coord,
 		executor:      executor,
+		sts:           stsFake,
 		ticks:         ticks,
 		clock:         clock,
 	}

@@ -5,6 +5,7 @@ user_id: mark
 tools_dir: tools
 policies_dir: policies
 # gateway_account: "111111111111"   # the gateway's own account; never a target
+default_account: "123456789012"     # target for tools with no account argument; must be the account the aws roles live in
 accounts:
   "123456789012":
     env: dev

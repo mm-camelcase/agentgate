@@ -15,9 +15,17 @@ aws:
   sts_region: eu-west-1
 ```
 
-The mutate role is only assumed after an approval resolves to `approved`.
-The broker still applies the tool's declared permissions as an inline session
-policy, and the audit event records only role ARN, TTL, and scope digest.
+Both roles must live in the account the calls name, so `<PROD_ACCOUNT>` in
+the demos below is the same account as `<ACCOUNT>` here. The broker refuses to
+assume a role in any other account, approved or not. Map that account as
+`prod`, or leave it unmapped, under `accounts:` so that mutating calls need
+approval.
+
+With that mapping, the mutate role is only assumed after an approval resolves
+to `approved`. In an account mapped as `dev`, the baseline policy allows
+mutating calls without approval. The broker still applies the tool's declared
+permissions as an inline session policy, and the audit event records only role
+ARN, TTL, and scope digest.
 
 ## 2. Two-terminal CLI approval demo
 

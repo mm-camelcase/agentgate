@@ -71,6 +71,24 @@ type ExecResult struct {
     so tests fake it. Security rule 1 applies to the fake too: test fixtures
     use obviously-fake placeholder strings (e.g. `TESTFAKEKEYID`), never
     realistic credential material.
+  - **Account binding** (AMENDED after M5, security fix). `target.account`
+    comes from the agent's arguments and picks the environment, and so
+    whether approval is needed. The role comes from config. The broker must
+    not let the two disagree:
+    - Before any STS call, the role ARN it would assume must be an IAM role
+      whose account ID equals `inv.Target.Account`. An empty target account,
+      a different account, or a role ARN it cannot parse is a refusal: no
+      AssumeRole call, no CREDENTIAL_ISSUED.
+    - After AssumeRole, the account in the response's `AssumedRoleUser.Arn`
+      (what `sts:GetCallerIdentity` would report for the new credentials)
+      must equal `inv.Target.Account` too. If it does not, or the response
+      does not identify the session, the credentials are discarded.
+    - A refusal is the existing broker error path: EXECUTION_FAILED with
+      error_class `broker_error`, the reason in the payload `message`, and
+      only `broker_error` to the agent. No new audit event type.
+    - Consequence: the gateway serves the one account each role lives in. A
+      tool with no `account` argument needs config `default_account` set to
+      that account.
 - **`internal/exec`**: executor registry keyed by `bindings.aws.operation`.
   - One hand-written executor per starter tool (10 small funcs), each: decode
     validated args into the SDK input, build the service client from the
@@ -171,6 +189,23 @@ caching, Vault.
 9. **No-credential-field property**: assert the MCP tool result struct
    serialised for every M4 test contains none of the fake credential strings
    (belt-and-braces re rule 1).
+
+### Account binding (internal/accept/account_binding_test.go, added with the amendment above)
+10. **Mismatch denied before STS**: a mutating call naming a dev-mapped
+    account while the mutate role lives elsewhere, a read-only call naming an
+    account the read-only role is not in, and a tool with no account argument
+    and no `default_account` => `broker_error`; zero AssumeRole calls; no
+    approval parked; events REQUEST_RECEIVED, DECISION(allow),
+    EXECUTION_FAILED(broker_error) with the reason; no CREDENTIAL_ISSUED.
+11. **Approval does not override**: an approved mutating call whose target is
+    not the mutate role's account => `broker_error` after APPROVAL_RESOLVED;
+    zero AssumeRole calls.
+12. **Matching account works as before**: mutate role in the dev account,
+    mutating call naming it => no approval, one AssumeRole for that role,
+    the usual five events.
+13. **Session in another account is discarded**: STS reports an assumed-role
+    ARN outside the target account => `broker_error`; no CREDENTIAL_ISSUED;
+    executor never runs.
 
 ## Definition of done
 `make check` green (M1–M4 suites); manual demo against a real AWS account

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/aws/arn"
 	"github.com/aws/aws-sdk-go-v2/service/cloudwatchlogs"
 	logstypes "github.com/aws/aws-sdk-go-v2/service/cloudwatchlogs/types"
 	"github.com/aws/aws-sdk-go-v2/service/ec2"
@@ -38,7 +39,10 @@ const (
 	fakeAccessKeyID = "TESTFAKEKEYID000000"
 	fakeSecretKey   = "TESTFAKESECRETKEY0000000000000000"
 	fakeSession     = "TESTFAKESESSIONTOKEN00000000"
-	readonlyRoleARN = "arn:aws:iam::111111111111:role/awsgw-readonly"
+	// The broker only assumes a role that lives in the invocation's target
+	// account, so each fixture role lives in the account the suites target
+	// with it: read-only calls name devAccount.
+	readonlyRoleARN = "arn:aws:iam::" + devAccount + ":role/awsgw-readonly"
 )
 
 type fakeSTS struct {
@@ -46,6 +50,9 @@ type fakeSTS struct {
 	lastInput *sts.AssumeRoleInput
 	calls     int
 	err       error
+	// assumedAccount overrides the account in the AssumedRoleUser ARN. Empty
+	// means the account of the requested role, which is what real STS returns.
+	assumedAccount string
 }
 
 func (f *fakeSTS) AssumeRole(_ context.Context, params *sts.AssumeRoleInput, _ ...func(*sts.Options)) (*sts.AssumeRoleOutput, error) {
@@ -57,12 +64,32 @@ func (f *fakeSTS) AssumeRole(_ context.Context, params *sts.AssumeRoleInput, _ .
 		return nil, f.err
 	}
 	expiration := time.Now().Add(15 * time.Minute)
-	return &sts.AssumeRoleOutput{Credentials: &ststypes.Credentials{
-		AccessKeyId:     aws.String(fakeAccessKeyID),
-		SecretAccessKey: aws.String(fakeSecretKey),
-		SessionToken:    aws.String(fakeSession),
-		Expiration:      &expiration,
-	}}, nil
+	return &sts.AssumeRoleOutput{
+		AssumedRoleUser: &ststypes.AssumedRoleUser{
+			Arn:           aws.String(fakeAssumedRoleARN(aws.ToString(params.RoleArn), aws.ToString(params.RoleSessionName), f.assumedAccount)),
+			AssumedRoleId: aws.String("TESTFAKEROLEID:" + aws.ToString(params.RoleSessionName)),
+		},
+		Credentials: &ststypes.Credentials{
+			AccessKeyId:     aws.String(fakeAccessKeyID),
+			SecretAccessKey: aws.String(fakeSecretKey),
+			SessionToken:    aws.String(fakeSession),
+			Expiration:      &expiration,
+		},
+	}, nil
+}
+
+// fakeAssumedRoleARN mirrors the session ARN STS returns for an assumed role:
+// arn:aws:sts::<account>:assumed-role/<role name>/<session name>.
+func fakeAssumedRoleARN(roleARN, sessionName, accountOverride string) string {
+	parsed, err := arn.Parse(roleARN)
+	if err != nil {
+		return ""
+	}
+	account := parsed.AccountID
+	if accountOverride != "" {
+		account = accountOverride
+	}
+	return "arn:" + parsed.Partition + ":sts::" + account + ":assumed-role/" + strings.TrimPrefix(parsed.Resource, "role/") + "/" + sessionName
 }
 
 func (f *fakeSTS) snapshot() (*sts.AssumeRoleInput, int) {
