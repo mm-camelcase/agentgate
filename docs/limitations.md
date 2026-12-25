@@ -89,9 +89,13 @@ the agent cannot use.
 
 ## Audit gaps
 
-12. **Two failure paths write no audit event.** Arguments that do not parse
-    as JSON are rejected before `REQUEST_RECEIVED` is written. A failure to
-    park an approval returns `approval_error` without an event.
+12. **Four failure paths write no audit event for the failure.** Arguments
+    that do not parse as JSON are rejected before `REQUEST_RECEIVED` is
+    written. The other three return `approval_error` after the request and
+    the policy decision are recorded, with no event for the error itself: a
+    failure to park an approval, a failure of the in-band approval prompt,
+    and a failure while waiting for the approval, for example when the
+    client disconnects.
 
 ## Evidence
 
