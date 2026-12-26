@@ -1,15 +1,30 @@
-# agentgate
+<h1 align="center">agentgate</h1>
 
-A governance gateway between AI coding agents (Claude Code, Codex) and AWS. The design gives agents no cloud credentials: they call catalogued tools over MCP, and the gateway checks policy, asks a person to approve mutating actions outside accounts mapped as `dev`, runs the call with short-lived scoped credentials, and records a hash-chained audit trail.
+<p align="center">
+  <strong>A governance gateway between AI coding agents and AWS.</strong><br>
+  For Claude Code and Codex, over MCP.
+</p>
 
-| | |
-| --- | --- |
-| **Status** | Works on one machine, tested against faked AWS. No run against a real AWS account is recorded. The remote mode is not built. See [Limits](#limits). |
-| **Stack** | Go 1.26, the MCP Go SDK, embedded Open Policy Agent (Rego), SQLite, AWS SDK for Go v2 |
-| **Run it** | `agentgate serve --stdio`, after the [set-up](#run-it) |
-| **Check it** | `make check` [![CI](https://github.com/mm-camelcase/agentgate/actions/workflows/ci.yml/badge.svg)](https://github.com/mm-camelcase/agentgate/actions/workflows/ci.yml) |
-| **For agents** | [`AGENTS.md`](AGENTS.md) |
-| **Licence** | [Apache 2.0](LICENSE) |
+<p align="center">
+  <a href="https://github.com/mm-camelcase/agentgate/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/mm-camelcase/agentgate/actions/workflows/ci.yml/badge.svg"></a>
+  <img alt="Go" src="https://img.shields.io/badge/Go-00ADD8?logo=go&logoColor=white">
+  <img alt="MCP" src="https://img.shields.io/badge/MCP-555555?logo=modelcontextprotocol&logoColor=white">
+  <img alt="Open Policy Agent" src="https://img.shields.io/badge/Open_Policy_Agent-7D9199">
+</p>
+
+<p align="center">
+  <a href="#run-it">Run it</a> ·
+  <a href="#how-it-works">How it works</a> ·
+  <a href="#status">Status</a> ·
+  <a href="#limits">Limits</a> ·
+  <a href="AGENTS.md">For agents</a>
+</p>
+
+**Status:** works on one machine, tested against faked AWS. No run against a real AWS account is recorded. The remote mode is not built. See [Limits](#limits).
+
+**Stack:** Go 1.26, the MCP Go SDK, embedded Open Policy Agent (Rego), SQLite, AWS SDK for Go v2.
+
+The design gives agents no cloud credentials: they call catalogued tools over MCP, and the gateway checks policy, asks a person to approve mutating actions outside accounts mapped as `dev`, runs the call with short-lived scoped credentials, and records a hash-chained audit trail.
 
 > [!WARNING]
 > Today the gateway runs as the same OS user as the agent. An agent with a shell can approve its own request, and "agents hold no cloud credentials" is a deployment rule, not something the code enforces. See [Limits](#limits).
