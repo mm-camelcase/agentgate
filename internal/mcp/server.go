@@ -28,6 +28,9 @@ type Server struct {
 	auditor   *audit.Auditor
 	clock     core.Clock
 	invoker   *invoke.Service
+	// http is set when this server belongs to an HTTPServer, which then owns
+	// session open and close.
+	http *HTTPServer
 
 	server *sdk.Server
 }
@@ -42,8 +45,9 @@ func NewServer(cfg config.Config, catalog core.Catalog, policy core.PolicyEngine
 }
 
 func NewServerWithApprovals(cfg config.Config, catalog core.Catalog, policy core.PolicyEngine, broker core.Broker, executor core.Executor, approvals *gatewayapproval.Coordinator, auditor *audit.Auditor, clock core.Clock) (*Server, error) {
-	if broker == nil || executor == nil {
-		return nil, fmt.Errorf("new mcp server: broker and executor are required")
+	invoker, err := newInvoker(cfg, catalog, policy, broker, executor, approvals, auditor, clock)
+	if err != nil {
+		return nil, err
 	}
 	g := &Server{
 		cfg:       cfg,
@@ -54,8 +58,17 @@ func NewServerWithApprovals(cfg config.Config, catalog core.Catalog, policy core
 		approvals: approvals,
 		auditor:   auditor,
 		clock:     clock,
+		invoker:   invoker,
 	}
-	invoker, err := invoke.New(invoke.Options{
+	g.register(catalog)
+	return g, nil
+}
+
+func newInvoker(cfg config.Config, catalog core.Catalog, policy core.PolicyEngine, broker core.Broker, executor core.Executor, approvals *gatewayapproval.Coordinator, auditor *audit.Auditor, clock core.Clock) (*invoke.Service, error) {
+	if broker == nil || executor == nil {
+		return nil, fmt.Errorf("new mcp server: broker and executor are required")
+	}
+	return invoke.New(invoke.Options{
 		Config:    cfg,
 		Catalog:   catalog,
 		Policy:    policy,
@@ -65,14 +78,14 @@ func NewServerWithApprovals(cfg config.Config, catalog core.Catalog, policy core
 		Auditor:   auditor,
 		Clock:     clock,
 	})
-	if err != nil {
-		return nil, err
-	}
-	g.invoker = invoker
+}
 
-	s := sdk.NewServer(&sdk.Implementation{Name: "agentgate", Version: "dev"}, &sdk.ServerOptions{
-		InitializedHandler: g.initialized,
-	})
+func (g *Server) register(catalog core.Catalog) {
+	options := &sdk.ServerOptions{InitializedHandler: g.initialized}
+	if g.http != nil {
+		options.GetSessionID = g.http.newSessionID(g)
+	}
+	s := sdk.NewServer(&sdk.Implementation{Name: "agentgate", Version: "dev"}, options)
 	s.AddReceivingMiddleware(g.receivingMiddleware())
 	for _, tool := range invoke.HighestTools(catalog.Tools()) {
 		def := tool
@@ -84,7 +97,6 @@ func NewServerWithApprovals(cfg config.Config, catalog core.Catalog, policy core
 		}, g.toolHandler(def))
 	}
 	g.server = s
-	return g, nil
 }
 
 func (g *Server) Connect(ctx context.Context, transport sdk.Transport) (*Session, error) {
@@ -158,6 +170,12 @@ func (s *Session) ID() string {
 }
 
 func (g *Server) initialized(ctx context.Context, req *sdk.InitializedRequest) {
+	if g.http != nil {
+		if err := g.http.ensureOpen(ctx, g, req.Session); err != nil {
+			_ = req.Session.Close()
+		}
+		return
+	}
 	sessionID := req.Session.ID()
 	if err := g.invoker.OpenSession(ctx, sessionID, "mcp"); err != nil {
 		_ = req.Session.Close()
@@ -171,6 +189,15 @@ func (g *Server) recordSessionClosed(ctx context.Context, sessionID string) erro
 func (g *Server) receivingMiddleware() sdk.Middleware {
 	return func(next sdk.MethodHandler) sdk.MethodHandler {
 		return func(ctx context.Context, method string, req sdk.Request) (sdk.Result, error) {
+			if g.http != nil && strings.HasPrefix(method, "tools/") {
+				session, ok := req.GetSession().(*sdk.ServerSession)
+				if !ok {
+					return nil, errors.New("no gateway session")
+				}
+				if err := g.http.ensureOpen(ctx, g, session); err != nil {
+					return nil, errors.New("no gateway session")
+				}
+			}
 			switch method {
 			case "tools/list":
 				return g.listTools(ctx, next, method, req)

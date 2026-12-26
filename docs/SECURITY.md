@@ -30,12 +30,14 @@ One page. It tells an agent and a reviewer what matters in this repo. The full l
 - Agent to gateway. Everything from the agent is untrusted, including well-formed requests. Tool arguments, config and tool YAML are validated against their schemas and rejected if they fail.
 - Gateway to AWS. Calls run with short-lived credentials. A session policy limits them to the tool's actions and region.
 - In the local modes, `serve --stdio` and `tools call`, the gateway runs as the same OS user as the agent. The first boundary is then a deployment rule. The code does not enforce it.
+- In `serve --http`, an agent is whoever holds a token listed in config. The gateway can then run as another user or on another host. Whether it does is up to the operator.
 
 ## Known gaps
 
-`docs/limitations.md` lists thirteen, each checked against the code. These matter most for a change here:
+`docs/limitations.md` lists sixteen, each checked against the code. These matter most for a change here:
 
 - An agent with a shell can approve its own request. `approvals approve` has no authentication.
+- An agent that speaks MCP itself can answer an in-band approval prompt, over stdio and over HTTP.
 - Anyone who can write the SQLite file can approve a call or rebuild the audit chain.
 - Policy and catalogue load from files the agent may be able to edit.
 - Session policies limit actions and region, not resources.

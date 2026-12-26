@@ -62,6 +62,26 @@ func TestReadToolArgs(t *testing.T) {
 	}
 }
 
+func TestServeRefusesHTTPMisuse(t *testing.T) {
+	tests := []struct {
+		name string
+		args []string
+		want string
+	}{
+		{"no listen or agents in config", []string{"serve", "--http"}, "--http needs listen.addr"},
+		{"address on the command line", []string{"serve", "--http", ":8787"}, "unknown command"},
+		{"both transports", []string{"serve", "--http", "--stdio"}, "none of the others can be"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, _, err := runRoot(t, append([]string{"--config", writeTestConfig(t)}, tt.args...)...)
+			if err == nil || !strings.Contains(err.Error(), tt.want) {
+				t.Fatalf("error = %v, want it to contain %q", err, tt.want)
+			}
+		})
+	}
+}
+
 func runRoot(t *testing.T, args ...string) (string, string, error) {
 	t.Helper()
 	oldConfigPath := configPath

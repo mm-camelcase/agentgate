@@ -31,7 +31,21 @@ type Service struct {
 	clock     core.Clock
 
 	policyHash string
+	identity   Identity
 
+	*sessions
+}
+
+// Identity is the agent a request is made as, and the user it acts for. It
+// comes from config (stdio, CLI) or from the authenticated token (HTTP). It is
+// never read from the request itself.
+type Identity struct {
+	AgentID string
+	UserID  string
+}
+
+// sessions is the state every identity view of one Service shares.
+type sessions struct {
 	mu             sync.Mutex
 	entropy        io.Reader
 	sessionOpened  map[string]time.Time
@@ -82,20 +96,35 @@ func New(opts Options) (*Service, error) {
 		policyHash = hasher.BundleHash()
 	}
 	return &Service{
-		cfg:            opts.Config,
-		catalog:        opts.Catalog,
-		policy:         opts.Policy,
-		broker:         opts.Broker,
-		executor:       opts.Executor,
-		approvals:      opts.Approvals,
-		auditor:        opts.Auditor,
-		clock:          opts.Clock,
-		policyHash:     policyHash,
-		entropy:        ulid.Monotonic(rand.Reader, 0),
-		sessionOpened:  map[string]time.Time{},
-		sessionLimiter: map[string]*rateCounter{},
-		sessionDenials: map[string]int{},
+		cfg:        opts.Config,
+		catalog:    opts.Catalog,
+		policy:     opts.Policy,
+		broker:     opts.Broker,
+		executor:   opts.Executor,
+		approvals:  opts.Approvals,
+		auditor:    opts.Auditor,
+		clock:      opts.Clock,
+		policyHash: policyHash,
+		identity:   Identity{AgentID: opts.Config.AgentID, UserID: opts.Config.UserID},
+		sessions: &sessions{
+			entropy:        ulid.Monotonic(rand.Reader, 0),
+			sessionOpened:  map[string]time.Time{},
+			sessionLimiter: map[string]*rateCounter{},
+			sessionDenials: map[string]int{},
+		},
 	}, nil
+}
+
+// ForIdentity returns a view of the same service that audits and evaluates
+// policy as identity. There is no fallback to the config-wide agent: an
+// incomplete identity is an error.
+func (s *Service) ForIdentity(identity Identity) (*Service, error) {
+	if identity.AgentID == "" || identity.UserID == "" {
+		return nil, errors.New("invoke service: identity needs an agent ID and a user ID")
+	}
+	view := *s
+	view.identity = identity
+	return &view, nil
 }
 
 func (s *Service) NewSessionID() (string, error) {
@@ -115,13 +144,13 @@ func (s *Service) OpenSession(ctx context.Context, sessionID, platform string) e
 		EventType: "SESSION_OPENED",
 		SessionID: sessionID,
 		ActorKind: core.ActorKindAgent,
-		ActorID:   s.cfg.AgentID,
+		ActorID:   s.identity.AgentID,
 		Subject: map[string]any{
 			"session_id": sessionID,
 		},
 		Payload: map[string]any{
-			"agent_id": s.cfg.AgentID,
-			"user_id":  s.cfg.UserID,
+			"agent_id": s.identity.AgentID,
+			"user_id":  s.identity.UserID,
 			"platform": platform,
 		},
 	})
@@ -143,13 +172,13 @@ func (s *Service) CloseSession(ctx context.Context, sessionID, platform string) 
 		EventType: "SESSION_CLOSED",
 		SessionID: sessionID,
 		ActorKind: core.ActorKindAgent,
-		ActorID:   s.cfg.AgentID,
+		ActorID:   s.identity.AgentID,
 		Subject: map[string]any{
 			"session_id": sessionID,
 		},
 		Payload: map[string]any{
-			"agent_id": s.cfg.AgentID,
-			"user_id":  s.cfg.UserID,
+			"agent_id": s.identity.AgentID,
+			"user_id":  s.identity.UserID,
 			"platform": platform,
 		},
 	})
@@ -385,10 +414,10 @@ func (s *Service) policyInput(sessionID, platform string, tool core.ToolDef, arg
 
 	return core.PolicyInput{
 		Agent: core.PolicyAgent{
-			ID:       s.cfg.AgentID,
+			ID:       s.identity.AgentID,
 			Platform: platform,
 		},
-		User: core.PolicyUser{ID: s.cfg.UserID},
+		User: core.PolicyUser{ID: s.identity.UserID},
 		Session: core.PolicySession{
 			ID:           sessionID,
 			OpenedAt:     openedAt.Format(time.RFC3339Nano),
