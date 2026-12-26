@@ -23,7 +23,8 @@ cleanup() {
 trap cleanup EXIT
 
 fail() { echo "FAIL $1"; docker compose logs --tail 20 || true; exit 1; }
-gateway() { docker compose exec -T gateway /usr/local/bin/agentgate "$@" --config /etc/awsgw/awsgw.yaml; }
+# Reads nothing, so it cannot swallow the answer you type.
+gateway() { docker compose exec -T gateway /usr/local/bin/agentgate "$@" --config /etc/awsgw/awsgw.yaml </dev/null; }
 changes() { docker compose logs fakeaws | grep -c 'call UpdateService' || true; }
 # wait_log <service> <text>
 wait_log() {
@@ -54,7 +55,7 @@ request() {
 	for _ in $(seq 150); do
 		id=$(gateway approvals list 2>/dev/null | cut -f1)
 		[ -n "$id" ] && break
-		kill -0 "$agent" 2>/dev/null || break
+		[ -n "$(jobs -r)" ] || break
 		sleep 0.2
 	done
 	cat "$work/agent"
@@ -75,7 +76,6 @@ request() {
 	wait "$agent" || { cat "$work/agent"; fail "the agent stopped with an error"; }
 	tail -n "+$((shown + 1))" "$work/agent"
 	echo "aws:   changes made for this request: $(($(changes) - before))"
-	last=$answer
 	made=$(($(changes) - before))
 }
 

@@ -40,7 +40,7 @@ post() {
 		-H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' \
 		--data "$3" "$url"
 }
-gateway() { docker compose exec -T gateway /usr/local/bin/agentgate "$@" --config /etc/awsgw/awsgw.yaml; }
+gateway() { docker compose exec -T gateway /usr/local/bin/agentgate "$@" --config /etc/awsgw/awsgw.yaml </dev/null; }
 
 init='{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"check","version":"0"}}}'
 restart='{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"ecs.restart_service","arguments":{"account":"123456789012","region":"eu-west-1","cluster":"c","service":"s"}}}'

@@ -25,6 +25,14 @@ Before you rely on it:
   that needs approval waits until someone runs `agentgate approvals approve`
   or `deny` as the gateway's user.
 
+## See it first
+
+`deploy/demo/demo.sh` runs the gateway, a stand-in agent and a stand-in AWS in
+separate containers, and asks you to approve or deny one request. The agent
+shares no network with AWS. `demo.sh --check` answers for you, once with a deny
+and once with an approve, and checks that only the approved one changed
+anything. Neither uses an AWS account.
+
 ## 1. Make a token for each agent
 
 ```sh
