@@ -25,10 +25,14 @@ limits. Each one below says what changes when the gateway does run apart.
    `resolved_by` as the `user_id` from config, whoever ran the command. An
    agent on the same machine can run it, including for out-of-band approvals.
 
-   *Gateway run apart:* the command is out of reach, but this limit stays
-   open. An `in_band` approval is a prompt sent to the agent's own MCP client,
-   over HTTP as over stdio. An agent that speaks MCP itself can answer it. The
-   baseline policy uses `in_band` for every mutating tool.
+   Over stdio there is a second way. An `in_band` approval is a prompt sent
+   to the agent's own MCP client, and an agent that speaks MCP itself can
+   answer it. The baseline policy uses `in_band` for every mutating tool.
+
+   *Gateway run apart:* closed. The command is out of the agent's reach, and
+   an agent connected over HTTP is never sent a prompt, whatever the policy
+   says. A test checks that. The command still does not ask who is running it:
+   anyone who can run it as the gateway's user can approve.
 
 2. **The agent's environment can hold the gateway's AWS credentials.**
    `tools call` loads AWS credentials through the default chain inside the
@@ -74,9 +78,6 @@ limits. Each one below says what changes when the gateway does run apart.
 apart" only if the agent's user cannot use Docker or `sudo` on the host and
 cannot edit the mounted config. The container has no AWS credentials set up
 yet.
-
-This repository does not yet contain an approver identity the agent cannot
-use.
 
 ## Policy
 

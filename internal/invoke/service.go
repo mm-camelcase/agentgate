@@ -70,6 +70,9 @@ type InvokeRequest struct {
 	ToolName   string
 	Args       json.RawMessage
 	OnApproval func(context.Context, core.Approval) error
+	// OutOfBand parks every approval out of band, whatever channel the policy
+	// allows. Set it when the agent controls the client a prompt would go to.
+	OutOfBand bool
 }
 
 type Result struct {
@@ -270,6 +273,9 @@ func (s *Service) Invoke(ctx context.Context, req InvokeRequest) (Result, error)
 	case core.DecisionRequireApproval:
 		if s.approvals == nil {
 			return errorResult(decision.ReasonClass), nil
+		}
+		if req.OutOfBand {
+			decision.Obligations.ApprovalChannel = string(core.ApprovalChannelOutOfBand)
 		}
 		parked, err := s.approvals.Park(ctx, inv, decision)
 		if err != nil {

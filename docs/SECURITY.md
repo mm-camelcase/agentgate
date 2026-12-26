@@ -22,6 +22,7 @@ One page. It tells an agent and a reviewer what matters in this repo. The full l
 - A row in `audit_events` is updated or deleted, in code, tests or migrations.
 - An unknown tool, an unknown agent, a failed policy load or an evaluation error resolves to anything but DENY.
 - A mutating call outside a dev account, or any destructive or privileged call, runs without an approval.
+- An agent connected over HTTP is sent an approval prompt.
 - A CLI, MCP or HTTP path runs a call without going through `internal/invoke`.
 - A test calls real AWS.
 
@@ -37,7 +38,7 @@ One page. It tells an agent and a reviewer what matters in this repo. The full l
 `docs/limitations.md` lists sixteen, each checked against the code. These matter most for a change here:
 
 - An agent with a shell can approve its own request. `approvals approve` has no authentication.
-- An agent that speaks MCP itself can answer an in-band approval prompt, over stdio and over HTTP.
+- Over stdio, an agent that speaks MCP itself can answer an in-band approval prompt. Over HTTP it is never sent one.
 - Anyone who can write the SQLite file can approve a call or rebuild the audit chain.
 - Policy and catalogue load from files the agent may be able to edit.
 - Session policies limit actions and region, not resources.

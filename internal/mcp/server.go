@@ -261,6 +261,8 @@ func (g *Server) toolHandler(tool core.ToolDef) sdk.ToolHandler {
 			Platform:  "mcp",
 			ToolName:  tool.Tool,
 			Args:      rawArgs,
+			// An HTTP agent owns its MCP client, so it could answer a prompt itself.
+			OutOfBand: g.http != nil,
 			OnApproval: func(ctx context.Context, approval core.Approval) error {
 				if approval.Channel != core.ApprovalChannelInBand {
 					return nil
