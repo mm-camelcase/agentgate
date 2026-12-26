@@ -84,10 +84,26 @@ type m5Harness struct {
 	closed        bool
 }
 
-func newM5Harness(t *testing.T, opts m5Options) *m5Harness {
+// m5Gateway is everything behind a transport. newM5Harness puts an in-memory
+// stdio-style session in front of it, newM6Harness an HTTP server.
+type m5Gateway struct {
+	cfg      config.Config
+	store    *sqlite.Store
+	dbPath   string
+	catalog  *catalog.Catalog
+	engine   *policy.Engine
+	broker   *broker.Broker
+	auditor  *audit.Auditor
+	coord    *gatewayapproval.Coordinator
+	executor *m5Executor
+	sts      *fakeSTS
+	ticks    chan time.Time
+	clock    *core.FakeClock
+}
+
+func newM5Gateway(t *testing.T, opts m5Options) *m5Gateway {
 	t.Helper()
 
-	ctx := context.Background()
 	store, dbPath := newStore(t)
 	clock := core.NewFakeClock(time.Date(2026, 7, 12, 16, 0, 0, 0, time.UTC), 0)
 	auditor := audit.NewAuditor(store, clock)
@@ -142,7 +158,28 @@ func newM5Harness(t *testing.T, opts m5Options) *m5Harness {
 			STSRegion:       "eu-west-1",
 		},
 	}
-	server, err := gatewaymcp.NewServerWithApprovals(cfg, cat, engine, gatewayBroker, executor, coord, auditor, clock)
+	return &m5Gateway{
+		cfg:      cfg,
+		store:    store,
+		dbPath:   dbPath,
+		catalog:  cat,
+		engine:   engine,
+		broker:   gatewayBroker,
+		auditor:  auditor,
+		coord:    coord,
+		executor: executor,
+		sts:      stsFake,
+		ticks:    ticks,
+		clock:    clock,
+	}
+}
+
+func newM5Harness(t *testing.T, opts m5Options) *m5Harness {
+	t.Helper()
+
+	ctx := context.Background()
+	g := newM5Gateway(t, opts)
+	server, err := gatewaymcp.NewServerWithApprovals(g.cfg, g.catalog, g.engine, g.broker, g.executor, g.coord, g.auditor, g.clock)
 	if err != nil {
 		t.Fatalf("mcp.NewServerWithApprovals() error = %v", err)
 	}
@@ -159,15 +196,15 @@ func newM5Harness(t *testing.T, opts m5Options) *m5Harness {
 	}
 
 	h := &m5Harness{
-		store:         store,
-		dbPath:        dbPath,
+		store:         g.store,
+		dbPath:        g.dbPath,
 		clientSession: clientSession,
 		serverSession: serverSession,
-		coord:         coord,
-		executor:      executor,
-		sts:           stsFake,
-		ticks:         ticks,
-		clock:         clock,
+		coord:         g.coord,
+		executor:      g.executor,
+		sts:           g.sts,
+		ticks:         g.ticks,
+		clock:         g.clock,
 	}
 	t.Cleanup(func() { h.close(t) })
 	return h

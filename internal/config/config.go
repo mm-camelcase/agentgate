@@ -3,16 +3,19 @@ package config
 import (
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"regexp"
 	"strings"
+	"time"
 
 	"gopkg.in/yaml.v3"
 )
 
 var (
-	accountIDPattern = regexp.MustCompile(`^[0-9]{12}$`)
-	roleARNPattern   = regexp.MustCompile(`^arn:aws:iam::[0-9]{12}:role/.+$`)
+	accountIDPattern   = regexp.MustCompile(`^[0-9]{12}$`)
+	roleARNPattern     = regexp.MustCompile(`^arn:aws:iam::[0-9]{12}:role/.+$`)
+	tokenSHA256Pattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
 )
 
 type Config struct {
@@ -29,6 +32,23 @@ type Config struct {
 	ApprovalTTLSeconds     int                      `yaml:"approval_ttl_seconds"`
 	ApprovalPollIntervalMS int                      `yaml:"approval_poll_interval_ms"`
 	AWS                    AWSConfig                `yaml:"aws"`
+
+	// Listen, Agents and SessionIdleTimeout apply to `serve --http` only.
+	Listen             *ListenConfig `yaml:"listen"`
+	Agents             []AgentConfig `yaml:"agents"`
+	SessionIdleTimeout time.Duration `yaml:"session_idle_timeout"`
+}
+
+type ListenConfig struct {
+	Addr string `yaml:"addr"`
+}
+
+// AgentConfig is one agent that may connect over HTTP. The config holds only
+// the SHA-256 of its bearer token, never the token.
+type AgentConfig struct {
+	ID          string `yaml:"id"`
+	UserID      string `yaml:"user_id"`
+	TokenSHA256 string `yaml:"token_sha256"`
 }
 
 type AWSConfig struct {
@@ -62,6 +82,7 @@ func Load(path string) (Config, error) {
 		PoliciesDir:            "policies",
 		ApprovalTTLSeconds:     900,
 		ApprovalPollIntervalMS: 1000,
+		SessionIdleTimeout:     30 * time.Minute,
 	}
 
 	decoder := yaml.NewDecoder(file)
@@ -119,12 +140,49 @@ func (c Config) Validate() error {
 	if c.ApprovalPollIntervalMS <= 0 {
 		return fmt.Errorf("validate config: approval_poll_interval_ms must be positive")
 	}
+	if err := c.validateHTTP(); err != nil {
+		return err
+	}
 	switch c.LogLevel {
 	case "debug", "info", "warn", "error":
 		return nil
 	default:
 		return fmt.Errorf("validate config: unsupported log_level %q", c.LogLevel)
 	}
+}
+
+func (c Config) validateHTTP() error {
+	if c.Listen != nil {
+		if _, _, err := net.SplitHostPort(c.Listen.Addr); err != nil {
+			return fmt.Errorf("validate config: listen.addr %q must be host:port: %w", c.Listen.Addr, err)
+		}
+	}
+	if c.SessionIdleTimeout < 0 {
+		return errors.New("validate config: session_idle_timeout must not be negative")
+	}
+	ids := make(map[string]struct{}, len(c.Agents))
+	tokens := make(map[string]struct{}, len(c.Agents))
+	for i, agent := range c.Agents {
+		if strings.TrimSpace(agent.ID) == "" {
+			return fmt.Errorf("validate config: agents[%d].id is required", i)
+		}
+		if strings.TrimSpace(agent.UserID) == "" {
+			return fmt.Errorf("validate config: agents[%d].user_id is required", i)
+		}
+		// The value is not echoed: someone may have pasted the token itself.
+		if !tokenSHA256Pattern.MatchString(agent.TokenSHA256) {
+			return fmt.Errorf("validate config: agents[%d].token_sha256 must be 64 lowercase hex characters", i)
+		}
+		if _, ok := ids[agent.ID]; ok {
+			return fmt.Errorf("validate config: agents[%d].id %q is used twice", i, agent.ID)
+		}
+		if _, ok := tokens[agent.TokenSHA256]; ok {
+			return fmt.Errorf("validate config: agents[%d] has the same token as another agent", i)
+		}
+		ids[agent.ID] = struct{}{}
+		tokens[agent.TokenSHA256] = struct{}{}
+	}
+	return nil
 }
 
 // EnvForAccount maps a target account to its environment tag; unmapped

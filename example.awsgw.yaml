@@ -14,6 +14,14 @@ accounts:
 default_region: eu-west-1
 approval_ttl_seconds: 900
 approval_poll_interval_ms: 1000
+# For `agentgate serve --http` only. See README-M6.md.
+# listen:
+#   addr: 127.0.0.1:8787
+# session_idle_timeout: 30m
+# agents:
+#   - id: claude-code
+#     user_id: mark
+#     token_sha256: <sha256 of the token, never the token itself>
 aws:
   readonly_role_arn: arn:aws:iam::123456789012:role/awsgw-readonly
   mutate_role_arn: arn:aws:iam::123456789012:role/awsgw-mutate

@@ -21,7 +21,7 @@ func (s *Service) recordRequestReceived(ctx context.Context, sessionID, correlat
 		CorrelationID: correlationID,
 		SessionID:     sessionID,
 		ActorKind:     core.ActorKindAgent,
-		ActorID:       s.cfg.AgentID,
+		ActorID:       s.identity.AgentID,
 		Subject:       toolSubject(tool),
 		Payload:       payload,
 	})

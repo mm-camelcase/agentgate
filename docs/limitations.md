@@ -7,23 +7,39 @@ was checked against the code. It is a list of gaps, not a plan.
 controls that are not built yet. Where the two disagree, this file describes
 the code.
 
-## The gateway and the agent share a machine
+## The gateway and the agent can share a machine and a user
 
-The local modes in this repository are `agentgate serve --stdio` and
+There are two local modes: `agentgate serve --stdio` and
 `agentgate tools call`. In both, the gateway runs as the same OS user as the
 agent, usually in a process the agent started. The first five limits follow
 from that.
+
+`agentgate serve --http` is the third mode. The agent connects to a gateway it
+did not start and holds only its own token. That makes it possible to run the
+gateway as another user or on another host. The code does not check that
+anyone did: started by the agent's own user, the HTTP mode has the same five
+limits. Each one below says what changes when the gateway does run apart.
 
 1. **An agent with a shell can approve its own request.**
    `agentgate approvals approve <id>` has no authentication. It records
    `resolved_by` as the `user_id` from config, whoever ran the command. An
    agent on the same machine can run it, including for out-of-band approvals.
 
+   *Gateway run apart:* the command is out of reach, but this limit stays
+   open. An `in_band` approval is a prompt sent to the agent's own MCP client,
+   over HTTP as over stdio. An agent that speaks MCP itself can answer it. The
+   baseline policy uses `in_band` for every mutating tool.
+
 2. **The agent's environment can hold the gateway's AWS credentials.**
    `tools call` loads AWS credentials through the default chain inside the
    process the agent launched. A stdio server is a child of the agent client
    and inherits its environment. "Agents hold no cloud credentials" is a
    deployment rule in these modes. The code does not enforce it.
+
+   *Gateway run apart:* closed for the gateway's credentials. Nothing sent to
+   an HTTP agent contains one, and a test checks that. Credentials the agent
+   can find elsewhere, such as a `~/.aws` of its own user, are outside the
+   gateway's control.
 
 3. **Approval state is read from a table that can be edited.** A parked call
    waits on `approvals.status` in SQLite. Anyone who can write the database
@@ -32,11 +48,16 @@ from that.
    digest stored in the same row, not against the audited
    `APPROVAL_PENDING` event.
 
+   *Gateway run apart:* the agent cannot reach the file if its permissions
+   keep the agent's user out. The gateway does not check them.
+
 4. **Policy and catalogue are loaded from files the agent may be able to
    edit.** `policies_dir` and `tools_dir` default to relative directories.
    Their hashes are written to the audit log but are not compared with a
    pinned value. An edit takes effect at the next start, and every
    `tools call` is a new start.
+
+   *Gateway run apart:* the same as limit 3. There is still no pinned hash.
 
 5. **The audit chain shows edits. It does not survive a rewrite.** The chain
    is plain SHA-256 with no key. Anyone who can write the database can
@@ -46,9 +67,11 @@ from that.
    not a database constraint. Arguments of mutating and destructive calls
    are in the chain only as a digest.
 
-These five hold until the gateway runs as a separate service, under another
-user or on another host, with its own credentials and an approver identity
-the agent cannot use.
+   *Gateway run apart:* the agent cannot rewrite the chain. Whoever runs the
+   gateway still can.
+
+This repository does not yet contain a packaged way to run the gateway apart,
+or an approver identity the agent cannot use.
 
 ## Policy
 
@@ -101,3 +124,16 @@ the agent cannot use.
 
 13. **The repository records no run against a real AWS account.** The test
     suite fakes STS and every AWS client.
+
+## HTTP mode
+
+14. **The HTTP listener has no TLS.** Agent tokens cross the network in clear
+    text. Listen on a loopback address, or put an encrypted tunnel or a TLS
+    proxy in front.
+
+15. **Tokens do not expire.** Revoking one means removing it from config and
+    restarting the gateway.
+
+16. **Refused requests are not rate limited.** Each one writes a
+    `SESSION_REJECTED` event, so anyone who can reach the port can make the
+    audit log grow.

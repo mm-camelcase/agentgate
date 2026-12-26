@@ -36,11 +36,15 @@ holding a write lock — two concurrent appends must serialise.
 ## event_type enum (Phase 1 complete list)
 
 `SYSTEM_START`, `SYSTEM_STOP`, `CATALOG_LOADED`, `POLICY_LOADED`,
-`SESSION_OPENED`, `SESSION_CLOSED`,
+`SESSION_OPENED`, `SESSION_CLOSED`, `SESSION_REJECTED`,
 `REQUEST_RECEIVED`, `REQUEST_REJECTED_SCHEMA`,
 `DECISION`, `APPROVAL_PENDING`, `APPROVAL_RESOLVED`, `APPROVAL_EXPIRED`,
 `CREDENTIAL_ISSUED`, `EXECUTION_STARTED`, `EXECUTION_COMPLETED`,
 `EXECUTION_FAILED`.
+
+`SESSION_REJECTED` (added by M6) records an HTTP request with no valid agent
+token: actor_kind `agent`, actor_id `unknown`, empty subject, payload
+`{remote_addr}`. Never the presented token.
 
 Subject shapes (minimum required keys):
 - REQUEST_RECEIVED / REQUEST_REJECTED_SCHEMA: `{tool, tool_version}`
