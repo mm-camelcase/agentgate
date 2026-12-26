@@ -1,0 +1,5 @@
+*
+!go.mod
+!go.sum
+!deploy/demo/agent
+!deploy/demo/fakeaws
