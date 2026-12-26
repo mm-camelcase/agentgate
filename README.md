@@ -29,6 +29,15 @@ The design gives agents no cloud credentials: they call catalogued tools over MC
 > [!WARNING]
 > Today the gateway runs as the same OS user as the agent. An agent with a shell can approve its own request, and "agents hold no cloud credentials" is a deployment rule, not something the code enforces. See [Limits](#limits).
 
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/flow-dark.svg">
+    <img src="docs/flow-light.svg" width="540" alt="Animated diagram. On the left the agent, which holds no AWS keys, sends a tool call. In the middle agentgate passes it through six steps: catalogue, schema, policy, approval, keys and run. An unknown tool, bad arguments, a denial, and an approval that is refused or gets no answer each go back to the agent as a refusal. At the approval step a person answers yes or no. At the keys step AWS STS gives short-lived keys for that one call. At the run step the AWS service runs the call and the result goes back to the agent. A note in the picture says this is the design, and that today the agent and the gateway share one machine.">
+  </picture>
+</p>
+
+The picture shows the design. The dots are illustrations, not a replay of real calls. The same six steps are listed under [How it works](#how-it-works).
+
 ## What it shows
 
 - **One request pipeline.** The MCP server and the CLI adapter both hand every call to [`internal/invoke/service.go`](internal/invoke/service.go). The `depguard` rules in [`.golangci.yml`](.golangci.yml) check the layering on every run of `make check`.
