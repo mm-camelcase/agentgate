@@ -1,0 +1,23 @@
+# Copy to awsgw.yaml in this folder (git ignores that name) and fill it in.
+data_dir: /var/lib/awsgw
+tools_dir: /usr/share/awsgw/tools
+policies_dir: /usr/share/awsgw/policies
+log_level: info
+user_id: mark                     # the name recorded on approvals
+default_account: "123456789012"   # must be the account the aws roles live in
+accounts:
+  "123456789012":
+    env: prod
+default_region: eu-west-1
+listen:
+  addr: 0.0.0.0:8080              # inside the container; Compose publishes it on 127.0.0.1
+agents:
+  - id: claude-code
+    user_id: mark
+    # openssl rand -hex 32                    makes the token, which only the agent keeps
+    # printf '%s' "<the token>" | sha256sum   makes the value below
+    token_sha256: "0000000000000000000000000000000000000000000000000000000000000000"
+aws:
+  readonly_role_arn: arn:aws:iam::123456789012:role/awsgw-readonly
+  mutate_role_arn: arn:aws:iam::123456789012:role/awsgw-mutate
+  sts_region: eu-west-1

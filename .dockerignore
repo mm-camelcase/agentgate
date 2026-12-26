@@ -1,0 +1,15 @@
+# Allow only what the Dockerfile copies, so a local config, database or
+# credential file can never reach a build layer.
+*
+!go.mod
+!go.sum
+!cmd
+!internal
+!schemas
+!policies
+!tools
+**/*_test.go
+**/*:Zone.Identifier
+**/awsgw.yaml
+**/.env
+**/*.db*

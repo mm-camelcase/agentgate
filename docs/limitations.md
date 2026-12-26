@@ -70,8 +70,13 @@ limits. Each one below says what changes when the gateway does run apart.
    *Gateway run apart:* the agent cannot rewrite the chain. Whoever runs the
    gateway still can.
 
-This repository does not yet contain a packaged way to run the gateway apart,
-or an approver identity the agent cannot use.
+`deploy/compose` runs the gateway in its own container. That counts as "run
+apart" only if the agent's user cannot use Docker or `sudo` on the host and
+cannot edit the mounted config. The container has no AWS credentials set up
+yet.
+
+This repository does not yet contain an approver identity the agent cannot
+use.
 
 ## Policy
 

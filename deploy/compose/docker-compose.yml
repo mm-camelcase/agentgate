@@ -1,0 +1,25 @@
+# Runs the gateway in its own container. See README-M6.md, "Run it in a
+# container", before use: it lists what this does and does not separate.
+name: agentgate
+services:
+  gateway:
+    build:
+      context: ../..
+    image: agentgate:local
+    volumes:
+      - type: bind
+        source: ${AWSGW_CONFIG:-./awsgw.yaml}
+        target: /etc/awsgw/awsgw.yaml
+        read_only: true
+        bind:
+          create_host_path: false
+      - data:/var/lib/awsgw
+    ports:
+      # Loopback only: the listener has no TLS.
+      - "127.0.0.1:${AWSGW_PORT:-8787}:8080"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped
+volumes:
+  data:
