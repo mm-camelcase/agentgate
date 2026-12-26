@@ -64,8 +64,8 @@ jobs:
         with:
           go-version-file: go.mod
 
-      # govulncheck needs a newer Go than go.mod names, and setup-go sets
-      # GOTOOLCHAIN=local. Allow a toolchain download for this one install.
+      # govulncheck@latest can need a newer Go than go.mod names, and setup-go
+      # sets GOTOOLCHAIN=local. Allow a toolchain download for this one install.
       # The scan below still runs with the Go version from go.mod.
       - name: Install govulncheck
         run: GOTOOLCHAIN=auto go install golang.org/x/vuln/cmd/govulncheck@latest
