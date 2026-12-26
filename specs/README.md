@@ -18,7 +18,7 @@ in `schemas/`, **the schema wins** — stop and reconcile before coding.
 | M7–M12 — Phase 2 (identity, policy CM, approvals v2, catalogue depth, hardening, evidence) | not specced — see `docs/phase-2-build-plan.md` | 🔮 |
 
 Update this table when a milestone lands. "The current milestone" in
-CLAUDE.md means the first ⬜ row. 🔮 rows have no spec yet: before starting
+AGENTS.md means the first ⬜ row. 🔮 rows have no spec yet: before starting
 one, WRITE ITS SPEC FIRST (see "Authoring a new spec" below) — never
 implement straight from a build plan.
 
