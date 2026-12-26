@@ -14,7 +14,8 @@ import (
 	"sync"
 	"time"
 
-	_ "modernc.org/sqlite"
+	sqlitedriver "modernc.org/sqlite"
+	sqlitelib "modernc.org/sqlite/lib"
 
 	"github.com/mm-camelcase/agentgate/internal/audit"
 	"github.com/mm-camelcase/agentgate/internal/core"
@@ -24,6 +25,10 @@ import (
 const (
 	defaultQueryLimit = 50
 	maxQueryLimit     = 500
+
+	// maxWALAttempts bounds enableWAL. Each attempt first waits its turn for
+	// the write lock, so more than a few means something else is wrong.
+	maxWALAttempts = 100
 )
 
 const selectApprovalSQL = `SELECT approval_id, session_id, tool, tool_version,
@@ -395,52 +400,129 @@ func (s *Store) Verify(ctx context.Context, fromSeq int64) (audit.VerifyResult, 
 }
 
 func (s *Store) configure(ctx context.Context) error {
-	pragmas := []string{
-		"PRAGMA journal_mode=WAL",
-		"PRAGMA foreign_keys=ON",
-		"PRAGMA busy_timeout=5000",
+	// busy_timeout comes first, so every later statement waits for a lock held
+	// by another process instead of failing at once.
+	if err := s.pragma(ctx, "PRAGMA busy_timeout=5000"); err != nil {
+		return err
 	}
-	for _, pragma := range pragmas {
-		if _, err := s.db.ExecContext(ctx, pragma); err != nil {
-			return fmt.Errorf("configure sqlite %q: %w", pragma, err)
-		}
+	if err := s.enableWAL(ctx); err != nil {
+		return err
+	}
+	return s.pragma(ctx, "PRAGMA foreign_keys=ON")
+}
+
+func (s *Store) pragma(ctx context.Context, pragma string) error {
+	if _, err := s.db.ExecContext(ctx, pragma); err != nil {
+		return fmt.Errorf("configure sqlite %q: %w", pragma, err)
 	}
 	return nil
 }
 
+// enableWAL switches the database to WAL, which only the first process to open
+// a new database really does. For that switch SQLite takes a read lock and then
+// upgrades it. If another process holds the write lock, SQLite reports busy
+// without using busy_timeout, because two waiting upgraders would deadlock. So
+// wait for the write lock in a fresh transaction, which does use busy_timeout,
+// and ask again. Once any process has switched, this is only a read.
+func (s *Store) enableWAL(ctx context.Context) error {
+	for attempt := 1; ; attempt++ {
+		err := s.pragma(ctx, "PRAGMA journal_mode=WAL")
+		if err == nil || !isBusy(err) || attempt == maxWALAttempts {
+			return err
+		}
+		if err := s.waitForWriter(ctx); err != nil {
+			return err
+		}
+	}
+}
+
+// waitForWriter returns once no other process holds the write lock.
+func (s *Store) waitForWriter(ctx context.Context) error {
+	conn, err := s.db.Conn(ctx)
+	if err != nil {
+		return fmt.Errorf("open sqlite connection: %w", err)
+	}
+	defer conn.Close()
+
+	if _, err := conn.ExecContext(ctx, "BEGIN IMMEDIATE"); err != nil {
+		return fmt.Errorf("wait for sqlite writer: %w", err)
+	}
+	if _, err := conn.ExecContext(context.Background(), "ROLLBACK"); err != nil {
+		return fmt.Errorf("release sqlite write lock: %w", err)
+	}
+	return nil
+}
+
+func isBusy(err error) bool {
+	var sqliteErr *sqlitedriver.Error
+	// The low byte is the primary code; the rest says which kind of busy.
+	return errors.As(err, &sqliteErr) && sqliteErr.Code()&0xff == sqlitelib.SQLITE_BUSY
+}
+
+// migrate applies the pending migrations. The check and the changes share one
+// immediate transaction, so processes that start together take turns: the first
+// migrates and the others find nothing left to do.
 func (s *Store) migrate(ctx context.Context) error {
-	if _, err := s.db.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS schema_migrations (
+	entries, err := fs.ReadDir(migrations.FS, ".")
+	if err != nil {
+		return fmt.Errorf("read embedded migrations: %w", err)
+	}
+
+	conn, err := s.db.Conn(ctx)
+	if err != nil {
+		return fmt.Errorf("open sqlite connection: %w", err)
+	}
+	defer conn.Close()
+
+	if _, err := conn.ExecContext(ctx, "BEGIN IMMEDIATE"); err != nil {
+		return fmt.Errorf("begin immediate migrate: %w", err)
+	}
+	committed := false
+	defer func() {
+		if !committed {
+			_, _ = conn.ExecContext(context.Background(), "ROLLBACK")
+		}
+	}()
+
+	if _, err := conn.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS schema_migrations (
 version TEXT PRIMARY KEY,
 applied_at TEXT NOT NULL
 )`); err != nil {
 		return fmt.Errorf("create schema migrations table: %w", err)
 	}
-
-	entries, err := fs.ReadDir(migrations.FS, ".")
-	if err != nil {
-		return fmt.Errorf("read embedded migrations: %w", err)
-	}
 	for _, entry := range entries {
 		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".sql") {
 			continue
 		}
-		var exists int
-		if err := s.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM schema_migrations WHERE version = ?", entry.Name()).Scan(&exists); err != nil {
-			return fmt.Errorf("check migration %s: %w", entry.Name(), err)
+		if err := applyMigrationTx(ctx, conn, entry.Name()); err != nil {
+			return err
 		}
-		if exists > 0 {
-			continue
-		}
-		sqlBytes, err := migrations.FS.ReadFile(entry.Name())
-		if err != nil {
-			return fmt.Errorf("read migration %s: %w", entry.Name(), err)
-		}
-		if _, err := s.db.ExecContext(ctx, string(sqlBytes)); err != nil {
-			return fmt.Errorf("apply migration %s: %w", entry.Name(), err)
-		}
-		if _, err := s.db.ExecContext(ctx, "INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)", entry.Name(), time.Now().UTC().Format(time.RFC3339Nano)); err != nil {
-			return fmt.Errorf("record migration %s: %w", entry.Name(), err)
-		}
+	}
+
+	if _, err := conn.ExecContext(ctx, "COMMIT"); err != nil {
+		return fmt.Errorf("commit migrate: %w", err)
+	}
+	committed = true
+	return nil
+}
+
+func applyMigrationTx(ctx context.Context, conn *sql.Conn, name string) error {
+	var exists int
+	if err := conn.QueryRowContext(ctx, "SELECT COUNT(*) FROM schema_migrations WHERE version = ?", name).Scan(&exists); err != nil {
+		return fmt.Errorf("check migration %s: %w", name, err)
+	}
+	if exists > 0 {
+		return nil
+	}
+	sqlBytes, err := migrations.FS.ReadFile(name)
+	if err != nil {
+		return fmt.Errorf("read migration %s: %w", name, err)
+	}
+	if _, err := conn.ExecContext(ctx, string(sqlBytes)); err != nil {
+		return fmt.Errorf("apply migration %s: %w", name, err)
+	}
+	if _, err := conn.ExecContext(ctx, "INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)", name, time.Now().UTC().Format(time.RFC3339Nano)); err != nil {
+		return fmt.Errorf("record migration %s: %w", name, err)
 	}
 	return nil
 }

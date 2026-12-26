@@ -69,6 +69,8 @@ type m5Options struct {
 	// passed to the fake STS (see fakeSTS).
 	mutateRoleARN  string
 	assumedAccount string
+	// watchStore, when set, wraps the store the approval coordinator uses.
+	watchStore func(core.Store) core.Store
 }
 
 type m5Harness struct {
@@ -129,7 +131,11 @@ func newM5Gateway(t *testing.T, opts m5Options) *m5Gateway {
 		t.Fatalf("broker.NewWithRoles() error = %v", err)
 	}
 	ticks := make(chan time.Time, 10)
-	coord, err := gatewayapproval.New(store, clock, gatewayapproval.Options{
+	var approvalStore core.Store = store
+	if opts.watchStore != nil {
+		approvalStore = opts.watchStore(store)
+	}
+	coord, err := gatewayapproval.New(approvalStore, clock, gatewayapproval.Options{
 		UserID:       "mark-test",
 		TTL:          15 * time.Minute,
 		PollInterval: time.Millisecond,
@@ -374,9 +380,16 @@ func TestM5Expiry(t *testing.T) {
 func TestM5TOCTOUGuard(t *testing.T) {
 	t.Parallel()
 
-	h := newM5Harness(t, m5Options{})
+	parked := make(chan struct{})
+	h := newM5Harness(t, m5Options{watchStore: func(store core.Store) core.Store {
+		return &parkWatcher{Store: store, parked: parked}
+	}})
 	ch := h.callAsync("ecs.restart_service", restartArgs(prodAccount))
 	approval := h.pendingApproval(t)
+	// The row is visible before the gateway starts to wait for it. Approving in
+	// that gap lets the gateway run at once, before the row is corrupted. After
+	// its first pending read it leaves the database alone until the next tick.
+	waitFor(t, parked, "the gateway did not start waiting for the approval")
 	if _, err := h.coord.Resolve(context.Background(), approval.ApprovalID, core.ApprovalStatusApproved, "ok", ""); err != nil {
 		t.Fatalf("Resolve(approved) error = %v", err)
 	}
