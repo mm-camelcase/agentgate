@@ -8,3 +8,4 @@ awsgw.yaml
 !example.awsgw.yaml
 coverage.out
 *:Zone.Identifier
+/deploy/compose/.check.*/

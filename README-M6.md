@@ -1,9 +1,10 @@
 # M6: MCP over HTTP
 
 > Status: the HTTP transport and the token per agent are built and tested
-> against faked AWS. Postgres, the Dockerfile, Docker Compose and Terraform
-> from the M6 spec are not built. No run against a real AWS account is
-> recorded.
+> against faked AWS. The Dockerfile and a Compose file for the gateway alone
+> are built, and `deploy/compose/check.sh` tests them without AWS. Postgres
+> and Terraform from the M6 spec are not built. No run against a real AWS
+> account is recorded.
 
 ## What this mode is for
 
@@ -65,6 +66,47 @@ agentgate serve --http --config /path/to/awsgw.yaml
   }
 }
 ```
+
+## Run it in a container
+
+The Compose file runs the gateway in its own container, with its audit log in
+a Docker volume and the policies and tool catalogue inside the image.
+
+```sh
+cd deploy/compose
+cp example.awsgw.yaml awsgw.yaml      # then fill it in
+docker compose up --build --detach
+docker compose logs gateway
+```
+
+The container reads `awsgw.yaml` as uid 65532, so that user must be able to
+read the file. It holds token hashes and role names, no secret.
+
+To check the set-up, run `./check.sh`. It starts a second copy with a
+throwaway token, tests it and removes it.
+
+What the container gives you:
+
+- The gateway does not run as root, has no shell and no Linux capabilities, and
+  cannot write its own policies.
+- Its port is published on this machine's loopback address only.
+- An agent on the host that cannot use Docker can reach it only over HTTP, with
+  its own token.
+
+What it does not give you:
+
+- **Anyone who can use Docker on the host is root on it.** An agent whose user
+  is in the `docker` or `sudo` group can enter the container, read the volume
+  and approve its own calls. Run the agent as a user in neither group.
+- **The config file is on the host.** Keep `awsgw.yaml` and this folder owned by
+  a user the agent cannot become. An agent that can edit it can add itself a
+  token or map an account to `dev`.
+- **No AWS credentials are set up.** How the gateway gets them is still an open
+  decision. Until then every call that reaches AWS fails with `broker_error`.
+- **Limit 1 is still open.** See `docs/limitations.md`.
+
+There is no health check yet. The image has no shell to run one with, and a
+request without a token would write an audit event each time.
 
 ## Bearer tokens must not cross a network unencrypted
 
