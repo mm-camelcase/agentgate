@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 540 716" width="540" height="716" role="img" aria-labelledby="c-dark-t c-dark-d" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif">
 <title id="c-dark-t">Who asks, who checks and who is asked in agentgate</title>
-<desc id="c-dark-d">Three lanes. On the left the agent, which holds no AWS keys, sends a tool call. In the middle agentgate passes the call down through Catalogue, Schema, Policy, Approval, Keys and Run. An unknown tool, bad arguments and a denial each go straight back to the agent as a refusal. At Approval a question goes right to a person and a yes or no comes back. At Keys a request goes to AWS STS and short-lived keys come back. At Run the call goes to the AWS service and the result returns to the agent. This is the design: today the agent and the gateway share one machine. The moving dots are illustrations.</desc>
+<desc id="c-dark-d">Three lanes. On the left the agent, which holds no AWS keys, sends a tool call. In the middle agentgate passes the call down through Catalogue, Schema, Policy, Approval, Keys and Run. An unknown tool, bad arguments and a denial each go straight back to the agent as a refusal. At Approval a question goes right to a person and a yes or no comes back. At Keys a request goes to AWS STS and short-lived keys come back. At Run the call goes to the AWS service and the result returns to the agent. agentgate assumes the agent runs in a container or sandbox. The moving dots are illustrations.</desc>
 <style>@media (prefers-reduced-motion: reduce){ .dots{ display:none } }</style>
 <rect x="1" y="1" width="538" height="714" rx="14" fill="#201b16" stroke="#3b332a" stroke-width="2"/>
 <text x="68" y="40" font-size="16" font-weight="650" text-anchor="middle" fill="#f3eee6">Agent</text>
@@ -79,6 +79,6 @@
 <line x1="14" y1="612" x2="526" y2="612" stroke="#a69c8f" stroke-width="2" stroke-dasharray="2 7" stroke-linecap="round" opacity=".75"/>
 <text x="14" y="635" font-size="12.5" fill="#a69c8f">The record: the request, the decision and the run</text>
 <text x="14" y="652" font-size="12.5" fill="#a69c8f">each write a hash-chained entry.</text>
-<text x="14" y="677" font-size="12" font-weight="600" fill="#f3eee6">This is the design. Today the agent and the gateway share one machine.</text>
+<text x="14" y="677" font-size="12" font-weight="600" fill="#f3eee6">agentgate assumes the agent runs in a container or sandbox.</text>
 <text x="14" y="699" font-size="13" font-weight="600" fill="#ee7a4c">Illustration. The dots do not replay real calls.</text>
 </svg>

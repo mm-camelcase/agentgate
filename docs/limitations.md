@@ -9,6 +9,11 @@ the code.
 
 ## The gateway and the agent can share a machine and a user
 
+**agentgate assumes the agent runs in a container or sandbox**, holds no cloud
+login and connects over HTTP. It does not check any of that. The rest of this
+section says what goes wrong when it is not true. `deploy/demo` shows the
+set-up agentgate expects, with stand-ins for the agent and AWS.
+
 There are two local modes: `agentgate serve --stdio` and
 `agentgate tools call`. In both, the gateway runs as the same OS user as the
 agent, usually in a process the agent started. The first five limits follow

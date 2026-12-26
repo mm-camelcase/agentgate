@@ -1,0 +1,57 @@
+# Started by demo.sh. The agent and AWS share no network: the gateway is the
+# only container on both.
+name: agentgate-demo
+services:
+  gateway:
+    extends:
+      file: ../compose/docker-compose.yml
+      service: gateway
+    ports: !reset []
+    restart: "no"
+    environment:
+      # Stand-ins for the gateway's own AWS credentials. Not real keys.
+      AWS_ACCESS_KEY_ID: demo-not-a-real-key
+      AWS_SECRET_ACCESS_KEY: demo-not-a-real-secret
+      AWS_EC2_METADATA_DISABLED: "true"
+      SSL_CERT_FILE: /certs/fakeaws.pem
+    volumes:
+      - certs:/certs:ro
+    networks: [agents, cloud]
+    depends_on: [fakeaws]
+
+  agent:
+    profiles: [agent]
+    build: &build
+      context: ../..
+      dockerfile: deploy/demo/Dockerfile
+      target: agent
+    image: agentgate-demo-agent:local
+    environment:
+      AGENTGATE_TOKEN: ${AGENTGATE_TOKEN:-}
+    networks: [agents]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+
+  fakeaws:
+    build:
+      <<: *build
+      target: fakeaws
+    image: agentgate-demo-fakeaws:local
+    volumes:
+      - certs:/certs
+    networks:
+      cloud:
+        aliases: [sts.eu-west-1.amazonaws.com, ecs.eu-west-1.amazonaws.com]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+
+networks:
+  agents:
+    internal: true
+  cloud:
+    internal: true
+volumes:
+  certs:
+  data:
