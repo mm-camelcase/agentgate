@@ -4,7 +4,7 @@ awsgw, a governance gateway between AI coding agents (Codex, Claude Code and loc
 
 ## Commands
 
-- Check everything: `make check` (fmt, vet, build, lint with the layering rules, tests with `-race`, acceptance tests, Rego policy tests). It needs `golangci-lint` v2 on the PATH.
+- Check everything: `make check` (fmt, vet, build, lint with the layering rules, tests with `-race`, acceptance tests, Rego policy tests). It needs `golangci-lint` v2 on the PATH, built with the Go version in `go.mod` or a newer one.
 - Tests for one package: `go test -race ./internal/policy`
 - Rego policy tests only: `go run ./cmd/agentgate policy test --dir policies`
 - MCP server, the first-class protocol path: `agentgate serve --stdio`
