@@ -14,15 +14,16 @@ running and the agent connects with a token. The gateway can then run as a
 different user or on a different host, with AWS credentials the agent never
 has.
 
-Two things to know before you rely on it:
+Before you rely on it:
 
 - **Run the gateway as a user the agent cannot become.** Keep the config, the
   policies, the tool catalogue, the data directory and the AWS credentials
   readable by that user only. An agent whose user can use `sudo` or Docker can
   become any user on that host. The gateway does not check any of this.
-- **An agent can still approve its own mutating calls.** The approval prompt
-  goes to the agent's MCP client, and an agent that speaks MCP itself can
-  answer it. See limit 1 in `docs/limitations.md`.
+- **Approve from the gateway's side.** An agent connected over HTTP is never
+  sent an approval prompt, because it could answer the prompt itself. A call
+  that needs approval waits until someone runs `agentgate approvals approve`
+  or `deny` as the gateway's user.
 
 ## 1. Make a token for each agent
 
@@ -103,7 +104,13 @@ What it does not give you:
   token or map an account to `dev`.
 - **No AWS credentials are set up.** How the gateway gets them is still an open
   decision. Until then every call that reaches AWS fails with `broker_error`.
-- **Limit 1 is still open.** See `docs/limitations.md`.
+
+To approve or deny a waiting call:
+
+```sh
+docker compose exec gateway /usr/local/bin/agentgate approvals list --config /etc/awsgw/awsgw.yaml
+docker compose exec gateway /usr/local/bin/agentgate approvals approve <id> --config /etc/awsgw/awsgw.yaml
+```
 
 There is no health check yet. The image has no shell to run one with, and a
 request without a token would write an audit event each time.
@@ -115,6 +122,9 @@ tunnel, a private network that encrypts, or a TLS proxy.
 
 ## Notes recorded per the spec's open decisions
 
+- Not in the spec: over HTTP every approval is `out_of_band`, even where the
+  policy allows `in_band`. The `DECISION` event keeps what the policy said, and
+  `APPROVAL_PENDING` records the channel used.
 - D6.1 -> (b), the default: plain HTTP, with the warning above.
 - D6.3 -> the SDK ends a session when the client deletes it, when it has been
   idle for `session_idle_timeout`, or when the gateway stops. Each writes

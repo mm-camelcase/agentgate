@@ -12,8 +12,10 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -203,6 +205,71 @@ func TestM6AgentNeverReceivesCredentials(t *testing.T) {
 	}
 }
 
+// Over HTTP the agent owns the MCP client, so a prompt sent to that client is a
+// question the agent can answer. This client would approve anything it is asked.
+func TestM6AgentCannotApproveItsOwnRequest(t *testing.T) {
+	t.Parallel()
+
+	h := newM6HarnessWithRole(t, "arn:aws:iam::"+prodAccount+":role/awsgw-mutate")
+	var asked atomic.Int32
+	session := h.connectWith(t, tokenOne, &sdkmcp.ClientOptions{
+		ElicitationHandler: func(context.Context, *sdkmcp.ElicitRequest) (*sdkmcp.ElicitResult, error) {
+			asked.Add(1)
+			return &sdkmcp.ElicitResult{Action: "accept", Content: map[string]any{"action": "approve"}}, nil
+		},
+	})
+
+	type outcome struct {
+		result *sdkmcp.CallToolResult
+		err    error
+	}
+	done := make(chan outcome, 1)
+	// A failed check must not leave the call parked while the session closes.
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	go func() {
+		result, err := session.CallTool(ctx, &sdkmcp.CallToolParams{Name: "ecs.restart_service", Arguments: restartArgs(prodAccount)})
+		done <- outcome{result, err}
+	}()
+
+	// The gateway takes a tick only once it is waiting for a decision, after the
+	// point where it would have prompted.
+	h.ticks <- time.Now()
+	for len(h.ticks) > 0 {
+		select {
+		case got := <-done:
+			t.Fatalf("the call finished with no person involved: error = %v, prompts = %d, executions = %d", got.err, asked.Load(), h.executor.count())
+		case <-ctx.Done():
+			t.Fatal("the call never waited for a decision")
+		default:
+			runtime.Gosched()
+		}
+	}
+	if asked.Load() != 0 || h.executor.count() != 0 {
+		t.Fatalf("prompts to the agent = %d, executions = %d, want 0 and 0", asked.Load(), h.executor.count())
+	}
+	pending, err := h.store.ListApprovals(context.Background(), string(core.ApprovalStatusPending), 10)
+	if err != nil || len(pending) != 1 {
+		t.Fatalf("pending approvals = %#v, error = %v, want one", pending, err)
+	}
+	if pending[0].Channel != core.ApprovalChannelOutOfBand {
+		t.Fatalf("channel = %s, want out_of_band", pending[0].Channel)
+	}
+	if events := eventsOfType(t, h, "APPROVAL_PENDING"); len(events) != 1 || events[0].Subject["channel"] != "out_of_band" {
+		t.Fatalf("APPROVAL_PENDING = %#v, want one, out_of_band", events)
+	}
+
+	// The coordinator call is what `agentgate approvals approve` makes.
+	if _, err := h.coord.Resolve(context.Background(), pending[0].ApprovalID, core.ApprovalStatusApproved, "ok", ""); err != nil {
+		t.Fatalf("Resolve(approved) error = %v", err)
+	}
+	h.ticks <- time.Now()
+	got := <-done
+	if got.err != nil || got.result.IsError || h.executor.count() != 1 {
+		t.Fatalf("after a person approved: %#v, error = %v, executions = %d", got.result, got.err, h.executor.count())
+	}
+}
+
 func TestM6SessionClose(t *testing.T) {
 	t.Parallel()
 
@@ -260,7 +327,13 @@ func newM6Harness(t *testing.T) *m6Harness {
 
 	// Both roles live in the dev account, so a dev call gets as far as STS and
 	// a call naming the prod account fails in the broker.
-	g := newM5Gateway(t, m5Options{mutateRoleARN: "arn:aws:iam::" + devAccount + ":role/awsgw-mutate"})
+	return newM6HarnessWithRole(t, "arn:aws:iam::"+devAccount+":role/awsgw-mutate")
+}
+
+func newM6HarnessWithRole(t *testing.T, mutateRoleARN string) *m6Harness {
+	t.Helper()
+
+	g := newM5Gateway(t, m5Options{mutateRoleARN: mutateRoleARN})
 	g.cfg.DefaultAccount = devAccount
 	g.cfg.Agents = []config.AgentConfig{
 		{ID: "agent-one", UserID: "user-one", TokenSHA256: tokenHash(tokenOne)},
@@ -290,7 +363,12 @@ func (h *m6Harness) shutdown(t *testing.T) {
 
 func (h *m6Harness) connect(t *testing.T, token string) *sdkmcp.ClientSession {
 	t.Helper()
-	client := sdkmcp.NewClient(&sdkmcp.Implementation{Name: "accept-test", Version: "v0"}, nil)
+	return h.connectWith(t, token, nil)
+}
+
+func (h *m6Harness) connectWith(t *testing.T, token string, options *sdkmcp.ClientOptions) *sdkmcp.ClientSession {
+	t.Helper()
+	client := sdkmcp.NewClient(&sdkmcp.Implementation{Name: "accept-test", Version: "v0"}, options)
 	session, err := client.Connect(context.Background(), &sdkmcp.StreamableClientTransport{
 		Endpoint:   h.http.URL,
 		HTTPClient: &http.Client{Transport: &bearerTransport{token: token, received: h.received}},

@@ -17,7 +17,7 @@ transition writes its audit event in the same transaction.
 | args_digest | hex string | sha256 of args_canonical; MUST re-verify before execution (T4) |
 | target | JSON object | `{account, region, env}` snapshot |
 | decision | JSON object | the full require_approval Decision that parked this |
-| channel | enum: `in_band` \| `out_of_band` | from decision obligations; default in_band |
+| channel | enum: `in_band` \| `out_of_band` | from decision obligations; default in_band. Always out_of_band for a session over HTTP |
 | status | enum: `pending` \| `approved` \| `denied` \| `expired` | |
 | requested_at | RFC3339Nano UTC | from injected Clock |
 | expires_at | RFC3339Nano UTC | requested_at + TTL (config `approval_ttl_seconds`, default 900) |
