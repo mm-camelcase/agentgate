@@ -43,4 +43,3 @@ One page. It tells an agent and a reviewer what matters in this repo. The full l
 - Policy and catalogue load from files the agent may be able to edit.
 - Session policies limit actions and region, not resources.
 - The repo records no run against a real AWS account.
-- No branch rule protects `main`.
