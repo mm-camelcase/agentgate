@@ -38,12 +38,12 @@ jobs:
         run: make check
 
   govulncheck:
-    name: govulncheck (allowed to fail)
+    name: govulncheck
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    # Reports known vulnerabilities in the Go version and the dependencies.
-    # It does not block a merge. Read its log.
-    continue-on-error: true
+    # Fails the build when govulncheck finds a known vulnerability that affects
+    # this code, in the Go version or in a dependency. Issues in modules the
+    # code requires but never calls are listed in the log and do not fail it.
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
