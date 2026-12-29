@@ -5,10 +5,6 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"errors"
-	"fmt"
-	"io"
-	"strings"
-	"sync"
 	"time"
 
 	"github.com/oklog/ulid/v2"
@@ -44,15 +40,6 @@ type Identity struct {
 	UserID  string
 }
 
-// sessions is the state every identity view of one Service shares.
-type sessions struct {
-	mu             sync.Mutex
-	entropy        io.Reader
-	sessionOpened  map[string]time.Time
-	sessionLimiter map[string]*rateCounter
-	sessionDenials map[string]int
-}
-
 type Options struct {
 	Config    config.Config
 	Catalog   core.Catalog
@@ -80,11 +67,6 @@ type Result struct {
 	Structured   any
 	IsError      bool
 	ErrorMessage string
-}
-
-type rateCounter struct {
-	window time.Time
-	count  int
 }
 
 func New(opts Options) (*Service, error) {
@@ -128,79 +110,6 @@ func (s *Service) ForIdentity(identity Identity) (*Service, error) {
 	view := *s
 	view.identity = identity
 	return &view, nil
-}
-
-func (s *Service) NewSessionID() (string, error) {
-	return s.newULID()
-}
-
-func (s *Service) OpenSession(ctx context.Context, sessionID, platform string) error {
-	if sessionID == "" {
-		return errors.New("open session: session_id is required")
-	}
-	openedAt := s.clock.Now().UTC()
-	s.mu.Lock()
-	s.sessionOpened[sessionID] = openedAt
-	s.mu.Unlock()
-
-	_, err := s.auditor.Record(ctx, core.AuditEvent{
-		EventType: "SESSION_OPENED",
-		SessionID: sessionID,
-		ActorKind: core.ActorKindAgent,
-		ActorID:   s.identity.AgentID,
-		Subject: map[string]any{
-			"session_id": sessionID,
-		},
-		Payload: map[string]any{
-			"agent_id": s.identity.AgentID,
-			"user_id":  s.identity.UserID,
-			"platform": platform,
-		},
-	})
-	return err
-}
-
-func (s *Service) CloseSession(ctx context.Context, sessionID, platform string) error {
-	s.mu.Lock()
-	delete(s.sessionOpened, sessionID)
-	delete(s.sessionDenials, sessionID)
-	for key := range s.sessionLimiter {
-		if strings.HasPrefix(key, sessionID+":") {
-			delete(s.sessionLimiter, key)
-		}
-	}
-	s.mu.Unlock()
-
-	_, err := s.auditor.Record(ctx, core.AuditEvent{
-		EventType: "SESSION_CLOSED",
-		SessionID: sessionID,
-		ActorKind: core.ActorKindAgent,
-		ActorID:   s.identity.AgentID,
-		Subject: map[string]any{
-			"session_id": sessionID,
-		},
-		Payload: map[string]any{
-			"agent_id": s.identity.AgentID,
-			"user_id":  s.identity.UserID,
-			"platform": platform,
-		},
-	})
-	return err
-}
-
-func (s *Service) ListTools(ctx context.Context, sessionID, platform string) ([]core.ToolDef, error) {
-	out := []core.ToolDef{}
-	for _, tool := range HighestTools(s.catalog.Tools()) {
-		decision, err := s.policy.Evaluate(ctx, s.policyInput(sessionID, platform, tool, "", nil))
-		if err == nil && (decision.Effect == core.DecisionAllow || decision.Effect == core.DecisionRequireApproval) {
-			out = append(out, tool)
-		}
-	}
-	return out, nil
-}
-
-func (s *Service) Tool(name string) (core.ToolDef, bool) {
-	return s.highestTool(name)
 }
 
 func (s *Service) Invoke(ctx context.Context, req InvokeRequest) (Result, error) {
@@ -354,40 +263,6 @@ func (s *Service) executeInvocation(ctx context.Context, start time.Time, inv co
 	return Result{Output: result.Output, Structured: structured}, nil
 }
 
-func InvocationFromApproval(approval core.Approval, tool core.ToolDef) (core.Invocation, error) {
-	if approval.Tool != tool.Tool || approval.ToolVersion != tool.Version {
-		return core.Invocation{}, fmt.Errorf("approval tool %s v%d does not match handler tool %s v%d", approval.Tool, approval.ToolVersion, tool.Tool, tool.Version)
-	}
-	canonicalArgs, err := audit.CanonicalJSONRaw(approval.ArgsCanonical)
-	if err != nil {
-		return core.Invocation{}, fmt.Errorf("canonical frozen args: %w", err)
-	}
-	argsDigest, err := audit.PayloadDigestRaw(canonicalArgs)
-	if err != nil {
-		return core.Invocation{}, fmt.Errorf("digest frozen args: %w", err)
-	}
-	if argsDigest != approval.ArgsDigest {
-		return core.Invocation{}, fmt.Errorf("frozen args digest mismatch")
-	}
-	return core.Invocation{
-		CorrelationID: approval.ApprovalID,
-		SessionID:     approval.SessionID,
-		Tool:          tool,
-		Args:          json.RawMessage(canonicalArgs),
-		ArgsDigest:    argsDigest,
-		Target:        approval.Target,
-	}, nil
-}
-
-func IsApprovalFallback(err error) bool {
-	if err == nil {
-		return false
-	}
-	message := err.Error()
-	return strings.Contains(message, "does not support elicitation") ||
-		strings.Contains(message, `does not support "form" elicitation`)
-}
-
 func (s *Service) unknownTool(ctx context.Context, sessionID, correlationID, name string, rawArgs json.RawMessage) (Result, error) {
 	argsDigest, err := audit.PayloadDigestRaw(rawArgs)
 	if err != nil {
@@ -409,126 +284,8 @@ func (s *Service) unknownTool(ctx context.Context, sessionID, correlationID, nam
 	return errorResult(decision.ReasonClass), nil
 }
 
-func (s *Service) policyInput(sessionID, platform string, tool core.ToolDef, argsDigest string, rawArgs json.RawMessage) core.PolicyInput {
-	openedAt := s.clock.Now().UTC()
-	s.mu.Lock()
-	if t, ok := s.sessionOpened[sessionID]; ok {
-		openedAt = t
-	}
-	priorDenials := s.sessionDenials[sessionID]
-	s.mu.Unlock()
-
-	return core.PolicyInput{
-		Agent: core.PolicyAgent{
-			ID:       s.identity.AgentID,
-			Platform: platform,
-		},
-		User: core.PolicyUser{ID: s.identity.UserID},
-		Session: core.PolicySession{
-			ID:           sessionID,
-			OpenedAt:     openedAt.Format(time.RFC3339Nano),
-			PriorDenials: priorDenials,
-		},
-		Tool: core.PolicyTool{
-			Name:        tool.Tool,
-			Version:     tool.Version,
-			RiskClass:   tool.RiskClass,
-			Permissions: permissions(tool),
-		},
-		Target:     s.resolveTarget(rawArgs),
-		ArgsDigest: argsDigest,
-		Now:        s.clock.Now().UTC().Format(time.RFC3339Nano),
-	}
-}
-
-func (s *Service) resolveTarget(rawArgs json.RawMessage) core.PolicyTarget {
-	account := s.cfg.DefaultAccount
-	region := s.cfg.DefaultRegion
-	if len(rawArgs) > 0 {
-		var args map[string]any
-		if err := json.Unmarshal(rawArgs, &args); err == nil {
-			if v, ok := args["account"].(string); ok && v != "" {
-				account = v
-			}
-			if v, ok := args["region"].(string); ok && v != "" {
-				region = v
-			}
-		}
-	}
-	return core.PolicyTarget{
-		Account: account,
-		Region:  region,
-		Env:     s.cfg.EnvForAccount(account),
-	}
-}
-
-func (s *Service) allowRate(sessionID string, tool core.ToolDef) bool {
-	limit := tool.Constraints.RatePerSessionPerMin
-	if limit <= 0 {
-		limit = 60
-	}
-	now := s.clock.Now().UTC().Truncate(time.Minute)
-	key := sessionID + ":" + tool.Tool
-
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
-	counter := s.sessionLimiter[key]
-	if counter == nil || !counter.window.Equal(now) {
-		counter = &rateCounter{window: now}
-		s.sessionLimiter[key] = counter
-	}
-	if counter.count >= limit {
-		return false
-	}
-	counter.count++
-	return true
-}
-
-func (s *Service) highestTool(name string) (core.ToolDef, bool) {
-	var best core.ToolDef
-	found := false
-	for _, tool := range s.catalog.Tools() {
-		if tool.Tool != name {
-			continue
-		}
-		if !found || tool.Version > best.Version {
-			best = tool
-			found = true
-		}
-	}
-	return best, found
-}
-
-func (s *Service) newULID() (string, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
-	id, err := ulid.New(ulid.Timestamp(s.clock.Now()), s.entropy)
-	if err != nil {
-		return "", fmt.Errorf("generate ulid: %w", err)
-	}
-	return id.String(), nil
-}
-
 func errorResult(message string) Result {
 	return Result{IsError: true, ErrorMessage: message}
-}
-
-func HighestTools(tools []core.ToolDef) []core.ToolDef {
-	byName := map[string]core.ToolDef{}
-	for _, tool := range tools {
-		current, ok := byName[tool.Tool]
-		if !ok || tool.Version > current.Version {
-			byName[tool.Tool] = tool
-		}
-	}
-
-	out := make([]core.ToolDef, 0, len(byName))
-	for _, tool := range byName {
-		out = append(out, tool)
-	}
-	return out
 }
 
 func classifyExecError(err error) string {
@@ -540,11 +297,4 @@ func classifyExecError(err error) string {
 	default:
 		return "aws_error"
 	}
-}
-
-func permissions(tool core.ToolDef) []string {
-	if tool.Bindings.AWS == nil {
-		return nil
-	}
-	return append([]string(nil), tool.Bindings.AWS.Permissions...)
 }

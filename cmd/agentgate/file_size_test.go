@@ -2,36 +2,61 @@ package main
 
 import (
 	"bytes"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 )
 
-// maxSourceLines keeps each command in its own file. main.go once held all of
-// them and passed 1,000 lines.
+// maxSourceLines keeps one subject to a file. main.go once held every command
+// and passed 1,000 lines. Test files are not counted.
 const maxSourceLines = 400
 
-func TestCommandFilesStaySmall(t *testing.T) {
-	files, err := filepath.Glob("*.go")
+func TestSourceFilesStaySmall(t *testing.T) {
+	root := filepath.Join("..", "..")
+	checked := map[string]bool{}
+	err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if entry.IsDir() {
+			if path != root && strings.HasPrefix(entry.Name(), ".") {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
+			return nil
+		}
+		src, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		name, err := filepath.Rel(root, path)
+		if err != nil {
+			return err
+		}
+		name = filepath.ToSlash(name)
+		checked[name] = true
+		if lines := bytes.Count(src, []byte("\n")); lines > maxSourceLines {
+			t.Errorf("%s has %d lines, the limit is %d: move one subject into a file of its own in the same folder", name, lines, maxSourceLines)
+		}
+		return nil
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	checked := 0
-	for _, file := range files {
-		if strings.HasSuffix(file, "_test.go") {
-			continue
+	// A walk that starts in the wrong place would pass without checking anything.
+	for _, name := range []string{
+		"cmd/agentgate/main.go",
+		"internal/exec/executors.go",
+		"internal/invoke/service.go",
+		"internal/mcp/server.go",
+		"internal/store/sqlite/store.go",
+	} {
+		if !checked[name] {
+			t.Errorf("%s was not checked: if it moved, name its new place here", name)
 		}
-		src, err := os.ReadFile(file)
-		if err != nil {
-			t.Fatal(err)
-		}
-		checked++
-		if lines := bytes.Count(src, []byte("\n")); lines > maxSourceLines {
-			t.Errorf("cmd/agentgate/%s has %d lines, the limit is %d: give the command or its helpers a file of their own", file, lines, maxSourceLines)
-		}
-	}
-	if checked == 0 {
-		t.Fatal("no source files found to check")
 	}
 }
