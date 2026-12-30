@@ -30,7 +30,24 @@ func execDescribeServices(ctx context.Context, r *Registry, cfg aws.Config, args
 			"task_definition": aws.ToString(service.TaskDefinition),
 		})
 	}
-	return map[string]any{"services": services}, nil
+	result := map[string]any{"services": services}
+	// AWS answers a call that names a missing service with success and lists
+	// that service here, so say so instead of returning a shorter list.
+	if len(out.Failures) > 0 {
+		failures := make([]map[string]any, 0, len(out.Failures))
+		for _, failure := range out.Failures {
+			entry := map[string]any{
+				"arn":    aws.ToString(failure.Arn),
+				"reason": aws.ToString(failure.Reason),
+			}
+			if failure.Detail != nil {
+				entry["detail"] = aws.ToString(failure.Detail)
+			}
+			failures = append(failures, entry)
+		}
+		result["failures"] = failures
+	}
+	return result, nil
 }
 
 func execRestartService(ctx context.Context, r *Registry, cfg aws.Config, args map[string]any) (any, error) {

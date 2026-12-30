@@ -19,26 +19,29 @@ func execDescribeStacks(ctx context.Context, r *Registry, cfg aws.Config, args m
 	if name := argString(args, "stack_name"); name != "" {
 		input.StackName = aws.String(name)
 	}
-	out, err := r.clients.CloudFormation(cfg).DescribeStacks(ctx, input)
-	if err != nil {
-		return nil, err
-	}
-	stacks := make([]map[string]any, 0, len(out.Stacks))
-	for _, stack := range out.Stacks {
-		entry := map[string]any{
-			"name":   aws.ToString(stack.StackName),
-			"status": string(stack.StackStatus),
+	stacks := []map[string]any{}
+	pages := cloudformation.NewDescribeStacksPaginator(r.clients.CloudFormation(cfg), input)
+	for pages.HasMorePages() {
+		out, err := pages.NextPage(ctx)
+		if err != nil {
+			return nil, err
 		}
-		if stack.CreationTime != nil {
-			entry["created"] = stack.CreationTime.UTC().Format(time.RFC3339)
+		for _, stack := range out.Stacks {
+			entry := map[string]any{
+				"name":   aws.ToString(stack.StackName),
+				"status": string(stack.StackStatus),
+			}
+			if stack.CreationTime != nil {
+				entry["created"] = stack.CreationTime.UTC().Format(time.RFC3339)
+			}
+			if stack.LastUpdatedTime != nil {
+				entry["updated"] = stack.LastUpdatedTime.UTC().Format(time.RFC3339)
+			}
+			if stack.Description != nil {
+				entry["description"] = aws.ToString(stack.Description)
+			}
+			stacks = append(stacks, entry)
 		}
-		if stack.LastUpdatedTime != nil {
-			entry["updated"] = stack.LastUpdatedTime.UTC().Format(time.RFC3339)
-		}
-		if stack.Description != nil {
-			entry["description"] = aws.ToString(stack.Description)
-		}
-		stacks = append(stacks, entry)
 	}
 	return map[string]any{"stacks": stacks}, nil
 }

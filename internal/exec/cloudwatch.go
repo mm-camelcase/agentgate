@@ -3,6 +3,7 @@ package exec
 import (
 	"context"
 	"errors"
+	"slices"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -71,6 +72,10 @@ func execGetMetrics(ctx context.Context, r *Registry, cfg aws.Config, args map[s
 	if err != nil {
 		return nil, err
 	}
+	// CloudWatch returns datapoints in no particular order.
+	slices.SortStableFunc(out.Datapoints, func(a, b cwtypes.Datapoint) int {
+		return aws.ToTime(a.Timestamp).Compare(aws.ToTime(b.Timestamp))
+	})
 	datapoints := make([]map[string]any, 0, len(out.Datapoints))
 	for _, dp := range out.Datapoints {
 		entry := map[string]any{}

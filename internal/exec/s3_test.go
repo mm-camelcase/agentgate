@@ -52,6 +52,16 @@ func TestS3ReadActions(t *testing.T) {
 			wantCalls: bucketCalls,
 			want:      `{"bucket":"logs","region":"us-east-1","versioning":"Disabled"}`,
 		},
+		{
+			// AWS still answers EU for older buckets in eu-west-1.
+			name: "s3.get_bucket_info for an older bucket in eu-west-1", operation: "s3.GetBucketInfo", args: `{"bucket":"logs"}`,
+			answers: map[string]any{
+				"GetBucketLocation":   &s3.GetBucketLocationOutput{LocationConstraint: s3types.BucketLocationConstraintEu},
+				"GetBucketVersioning": &s3.GetBucketVersioningOutput{},
+			},
+			wantCalls: bucketCalls,
+			want:      `{"bucket":"logs","region":"eu-west-1","versioning":"Disabled"}`,
+		},
 	})
 }
 

@@ -41,8 +41,11 @@ func execGetBucketInfo(ctx context.Context, r *Registry, cfg aws.Config, args ma
 		return nil, err
 	}
 	region := string(location.LocationConstraint)
-	if region == "" {
+	switch location.LocationConstraint {
+	case "":
 		region = "us-east-1"
+	case s3types.BucketLocationConstraintEu: // older buckets in eu-west-1
+		region = "eu-west-1"
 	}
 	versioning, err := client.GetBucketVersioning(ctx, &s3.GetBucketVersioningInput{Bucket: aws.String(bucket)})
 	if err != nil {
