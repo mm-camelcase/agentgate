@@ -37,12 +37,14 @@ func logEvents(messages ...string) string {
 }
 
 func TestLogsTailAction(t *testing.T) {
-	// One request per page, the first without a token.
+	// One request per page, the first without a token. Every request asks for
+	// the newest events first.
 	requests := func(limit int32, lookback time.Duration, tokens ...string) []any {
 		calls := []any{}
 		for _, token := range append([]string{""}, tokens...) {
 			input := &cloudwatchlogs.FilterLogEventsInput{
 				LogGroupName: aws.String("/shop"), Limit: aws.Int32(limit), StartTime: aws.Int64(now.Add(-lookback).UnixMilli()),
+				StartFromHead: aws.Bool(false),
 			}
 			if token != "" {
 				input.NextToken = aws.String(token)
@@ -64,10 +66,10 @@ func TestLogsTailAction(t *testing.T) {
 
 	cases := []actionCase{
 		{
-			name: "logs.tail defaults", args: `{"log_group":"/shop"}`,
-			answers:   map[string]any{"FilterLogEvents": logPage("", "a", "b")},
+			name: "logs.tail returns the newest events first", args: `{"log_group":"/shop"}`,
+			answers:   map[string]any{"FilterLogEvents": logPage("", "newest", "older")},
 			wantCalls: requests(100, 15*time.Minute),
-			want:      `{"events":` + logEvents("a", "b") + `}`,
+			want:      `{"events":` + logEvents("newest", "older") + `}`,
 		},
 		{
 			name: "logs.tail reads on after an empty page", args: `{"log_group":"/shop","limit":5,"lookback_minutes":60}`,

@@ -24,11 +24,13 @@ func execLogsTail(ctx context.Context, r *Registry, cfg aws.Config, args map[str
 	limit := argInt(args, "limit", 100)
 	start := r.clock.Now().Add(-lookback).UnixMilli()
 
+	// Newest first, so the limit and the page cap leave out the oldest events.
 	// A page can be part full, or empty, with more events still to come.
 	pages := cloudwatchlogs.NewFilterLogEventsPaginator(r.clients.Logs(cfg), &cloudwatchlogs.FilterLogEventsInput{
-		LogGroupName: aws.String(argString(args, "log_group")),
-		StartTime:    aws.Int64(start),
-		Limit:        aws.Int32(int32(limit)),
+		LogGroupName:  aws.String(argString(args, "log_group")),
+		StartTime:     aws.Int64(start),
+		StartFromHead: aws.Bool(false),
+		Limit:         aws.Int32(int32(limit)),
 	})
 	events := []map[string]any{}
 	for page := 0; page < maxLogPages && len(events) < limit && pages.HasMorePages(); page++ {
