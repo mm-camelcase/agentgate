@@ -7,6 +7,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/cloudformation"
 	"github.com/aws/aws-sdk-go-v2/service/cloudwatch"
+	"github.com/aws/aws-sdk-go-v2/service/cloudwatchlogs"
 	"github.com/aws/aws-sdk-go-v2/service/costexplorer"
 	"github.com/aws/aws-sdk-go-v2/service/ec2"
 	"github.com/aws/aws-sdk-go-v2/service/ecs"
@@ -50,6 +51,7 @@ func (f *fakeAWS) clients() exec.Clients {
 		S3:             func(cfg aws.Config) exec.S3API { return f.with(cfg) },
 		EC2:            func(cfg aws.Config) exec.EC2API { return f.with(cfg) },
 		ECS:            func(cfg aws.Config) exec.ECSAPI { return f.with(cfg) },
+		Logs:           func(cfg aws.Config) exec.LogsAPI { return f.with(cfg) },
 		CloudWatch:     func(cfg aws.Config) exec.CloudWatchAPI { return f.with(cfg) },
 		Cost:           func(cfg aws.Config) exec.CostAPI { return f.with(cfg) },
 		CloudFormation: func(cfg aws.Config) exec.CFNAPI { return f.with(cfg) },
@@ -99,6 +101,10 @@ func (f *fakeAWS) DescribeServices(_ context.Context, in *ecs.DescribeServicesIn
 
 func (f *fakeAWS) UpdateService(_ context.Context, in *ecs.UpdateServiceInput, _ ...func(*ecs.Options)) (*ecs.UpdateServiceOutput, error) {
 	return answer[ecs.UpdateServiceOutput](f, "UpdateService", in)
+}
+
+func (f *fakeAWS) FilterLogEvents(_ context.Context, in *cloudwatchlogs.FilterLogEventsInput, _ ...func(*cloudwatchlogs.Options)) (*cloudwatchlogs.FilterLogEventsOutput, error) {
+	return answer[cloudwatchlogs.FilterLogEventsOutput](f, "FilterLogEvents", in)
 }
 
 func (f *fakeAWS) GetMetricStatistics(_ context.Context, in *cloudwatch.GetMetricStatisticsInput, _ ...func(*cloudwatch.Options)) (*cloudwatch.GetMetricStatisticsOutput, error) {
