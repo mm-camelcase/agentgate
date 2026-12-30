@@ -73,6 +73,7 @@ func execPutLifecycleRule(ctx context.Context, r *Registry, cfg aws.Config, args
 	expirationDays := int32(argInt(args, "expiration_days", 0))
 
 	var rules []s3types.LifecycleRule
+	var minimumSize s3types.TransitionDefaultMinimumObjectSize
 	current, err := client.GetBucketLifecycleConfiguration(ctx, &s3.GetBucketLifecycleConfigurationInput{
 		Bucket: aws.String(bucket),
 	})
@@ -82,6 +83,9 @@ func execPutLifecycleRule(ctx context.Context, r *Registry, cfg aws.Config, args
 		}
 	} else {
 		rules = append(rules, current.Rules...)
+		// A bucket-wide setting the caller did not ask to change. A write
+		// without it might reset it, so send back what was read.
+		minimumSize = current.TransitionDefaultMinimumObjectSize
 	}
 	kept := rules[:0]
 	for _, rule := range rules {
@@ -105,6 +109,7 @@ func execPutLifecycleRule(ctx context.Context, r *Registry, cfg aws.Config, args
 		LifecycleConfiguration: &s3types.BucketLifecycleConfiguration{
 			Rules: rules,
 		},
+		TransitionDefaultMinimumObjectSize: minimumSize,
 	}); err != nil {
 		return nil, err
 	}

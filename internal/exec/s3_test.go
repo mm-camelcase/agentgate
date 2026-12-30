@@ -84,6 +84,7 @@ func TestPutLifecycleRuleAction(t *testing.T) {
 		name     string
 		current  any
 		wantPut  []s3types.LifecycleRule
+		wantSize s3types.TransitionDefaultMinimumObjectSize
 		wantJSON string
 	}{
 		{
@@ -106,6 +107,16 @@ func TestPutLifecycleRuleAction(t *testing.T) {
 			wantPut:  []s3types.LifecycleRule{other, another, wanted},
 			wantJSON: `{"bucket":"logs","rule_id":"expire-tmp","prefix":"tmp/","expiration_days":30,"rule_count":3}`,
 		},
+		{
+			name: "s3.put_lifecycle_rule sends the minimum object size setting back",
+			current: &s3.GetBucketLifecycleConfigurationOutput{
+				Rules:                              []s3types.LifecycleRule{other},
+				TransitionDefaultMinimumObjectSize: s3types.TransitionDefaultMinimumObjectSizeVariesByStorageClass,
+			},
+			wantPut:  []s3types.LifecycleRule{other, wanted},
+			wantSize: s3types.TransitionDefaultMinimumObjectSizeVariesByStorageClass,
+			wantJSON: `{"bucket":"logs","rule_id":"expire-tmp","prefix":"tmp/","expiration_days":30,"rule_count":2}`,
+		},
 	}
 	cases := make([]actionCase, 0, len(tests))
 	for _, tc := range tests {
@@ -120,6 +131,8 @@ func TestPutLifecycleRuleAction(t *testing.T) {
 				&s3.PutBucketLifecycleConfigurationInput{
 					Bucket:                 aws.String("logs"),
 					LifecycleConfiguration: &s3types.BucketLifecycleConfiguration{Rules: tc.wantPut},
+
+					TransitionDefaultMinimumObjectSize: tc.wantSize,
 				},
 			},
 			want: tc.wantJSON,
