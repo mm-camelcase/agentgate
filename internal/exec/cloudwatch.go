@@ -12,34 +12,46 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/cloudwatchlogs"
 )
 
+// maxLogPages bounds the AWS calls one logs.tail makes, however quiet or busy
+// the log group is.
+const maxLogPages = 10
+
 func execLogsTail(ctx context.Context, r *Registry, cfg aws.Config, args map[string]any) (any, error) {
 	if r.clients.Logs == nil {
 		return nil, errors.New("logs client not configured")
 	}
 	lookback := time.Duration(argInt(args, "lookback_minutes", 15)) * time.Minute
-	limit := int32(argInt(args, "limit", 100))
+	limit := argInt(args, "limit", 100)
 	start := r.clock.Now().Add(-lookback).UnixMilli()
 
-	out, err := r.clients.Logs(cfg).FilterLogEvents(ctx, &cloudwatchlogs.FilterLogEventsInput{
+	// A page can be part full, or empty, with more events still to come.
+	pages := cloudwatchlogs.NewFilterLogEventsPaginator(r.clients.Logs(cfg), &cloudwatchlogs.FilterLogEventsInput{
 		LogGroupName: aws.String(argString(args, "log_group")),
 		StartTime:    aws.Int64(start),
-		Limit:        aws.Int32(limit),
+		Limit:        aws.Int32(int32(limit)),
 	})
-	if err != nil {
-		return nil, err
-	}
-	events := make([]map[string]any, 0, len(out.Events))
-	for _, event := range out.Events {
-		entry := map[string]any{
-			"message": aws.ToString(event.Message),
-			"stream":  aws.ToString(event.LogStreamName),
+	events := []map[string]any{}
+	for page := 0; page < maxLogPages && len(events) < limit && pages.HasMorePages(); page++ {
+		out, err := pages.NextPage(ctx)
+		if err != nil {
+			return nil, err
 		}
-		if event.Timestamp != nil {
-			entry["timestamp"] = time.UnixMilli(*event.Timestamp).UTC().Format(time.RFC3339)
+		for _, event := range out.Events[:min(len(out.Events), limit-len(events))] {
+			entry := map[string]any{
+				"message": aws.ToString(event.Message),
+				"stream":  aws.ToString(event.LogStreamName),
+			}
+			if event.Timestamp != nil {
+				entry["timestamp"] = time.UnixMilli(*event.Timestamp).UTC().Format(time.RFC3339)
+			}
+			events = append(events, entry)
 		}
-		events = append(events, entry)
 	}
-	return map[string]any{"events": events}, nil
+	result := map[string]any{"events": events}
+	if len(events) < limit && pages.HasMorePages() {
+		result["stopped_early"] = true
+	}
+	return result, nil
 }
 
 func execGetMetrics(ctx context.Context, r *Registry, cfg aws.Config, args map[string]any) (any, error) {
