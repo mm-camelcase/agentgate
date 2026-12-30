@@ -20,14 +20,21 @@ import (
 // records each request and answers from a script. A call with no scripted
 // answer fails, so an action cannot make a call its test does not name.
 type fakeAWS struct {
-	answers map[string]any // AWS call name to its output or an error
+	answers map[string]any // AWS call name to its output, an error, or []any of those to use in turn
 	configs []aws.Config   // the config each client was built with
 	calls   []any          // the inputs received, in order
 }
 
 func answer[Out any](f *fakeAWS, call string, input any) (*Out, error) {
 	f.calls = append(f.calls, input)
-	switch scripted := f.answers[call].(type) {
+	next := f.answers[call]
+	if inTurn, ok := next.([]any); ok {
+		if len(inTurn) == 0 {
+			return nil, fmt.Errorf("fake AWS has no more answers for %s", call)
+		}
+		next, f.answers[call] = inTurn[0], inTurn[1:]
+	}
+	switch scripted := next.(type) {
 	case *Out:
 		return scripted, nil
 	case error:

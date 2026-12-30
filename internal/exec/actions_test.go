@@ -173,6 +173,20 @@ func TestComputeActions(t *testing.T) {
 				{"name":"web","status":"DRAINING","desired":0,"running":0,"pending":0,"task_definition":""}]}`,
 		},
 		{
+			name: "ecs.describe_services names the services AWS could not describe", operation: "ecs.DescribeServices",
+			args: `{"cluster":"shop","services":["api","gone","odd"]}`,
+			answers: map[string]any{"DescribeServices": &ecs.DescribeServicesOutput{
+				Services: []ecstypes.Service{service},
+				Failures: []ecstypes.Failure{
+					{Arn: aws.String("service/shop/gone"), Reason: aws.String("MISSING")},
+					{Arn: aws.String("service/shop/odd"), Reason: aws.String("OTHER"), Detail: aws.String("try again")},
+				},
+			}},
+			wantCalls: []any{&ecs.DescribeServicesInput{Cluster: aws.String("shop"), Services: []string{"api", "gone", "odd"}}},
+			want: `{"services":[{"name":"api","status":"ACTIVE","desired":3,"running":2,"pending":1,"task_definition":"api:7"}],
+				"failures":[{"arn":"service/shop/gone","reason":"MISSING"},{"arn":"service/shop/odd","reason":"OTHER","detail":"try again"}]}`,
+		},
+		{
 			name: "ecs.restart_service", operation: "ecs.UpdateService", args: `{"cluster":"shop","service":"api"}`,
 			answers:   map[string]any{"UpdateService": &ecs.UpdateServiceOutput{Service: &service}},
 			wantCalls: []any{restartInput},
@@ -233,7 +247,18 @@ func TestGetMetricsAction(t *testing.T) {
 		cases[i].operation = "cloudwatch.GetMetricStatistics"
 		cases[i].answers = answers
 	}
-	runActionCases(t, cases)
+	runActionCases(t, append(cases, actionCase{
+		name: "cloudwatch.get_metrics returns datapoints oldest first", operation: "cloudwatch.GetMetricStatistics",
+		args: `{"namespace":"AWS/EC2","metric_name":"CPUUtilization"}`,
+		answers: map[string]any{"GetMetricStatistics": &cloudwatch.GetMetricStatisticsOutput{Datapoints: []cwtypes.Datapoint{
+			{Timestamp: aws.Time(now.Add(-5 * time.Minute)), Average: aws.Float64(2)},
+			{Timestamp: aws.Time(now), Average: aws.Float64(3)},
+			{Timestamp: aws.Time(now.Add(-10 * time.Minute)), Average: aws.Float64(1)},
+		}}},
+		wantCalls: []any{input(cwtypes.StatisticAverage)},
+		want: `{"stat":"Average","datapoints":[{"timestamp":"2026-03-02T09:20:00Z","value":1},
+			{"timestamp":"2026-03-02T09:25:00Z","value":2},{"timestamp":"2026-03-02T09:30:00Z","value":3}]}`,
+	}))
 }
 
 func TestCloudFormationActions(t *testing.T) {
@@ -263,6 +288,23 @@ func TestCloudFormationActions(t *testing.T) {
 			want:      `{"stacks":[]}`,
 		},
 		{
+			name: "cloudformation.describe_stacks reads every page", operation: "cloudformation.DescribeStacks", args: `{}`,
+			answers: map[string]any{"DescribeStacks": []any{
+				&cloudformation.DescribeStacksOutput{
+					Stacks:    []cfntypes.Stack{{StackName: aws.String("one"), StackStatus: cfntypes.StackStatusCreateComplete}},
+					NextToken: aws.String("page-2"),
+				},
+				&cloudformation.DescribeStacksOutput{
+					Stacks: []cfntypes.Stack{{StackName: aws.String("two"), StackStatus: cfntypes.StackStatusCreateComplete}},
+				},
+			}},
+			wantCalls: []any{
+				&cloudformation.DescribeStacksInput{},
+				&cloudformation.DescribeStacksInput{NextToken: aws.String("page-2")},
+			},
+			want: `{"stacks":[{"name":"one","status":"CREATE_COMPLETE"},{"name":"two","status":"CREATE_COMPLETE"}]}`,
+		},
+		{
 			name: "cloudformation.update_stack", operation: "cloudformation.UpdateStack", answers: updated,
 			args:      `{"stack_name":"shop","template_url":"` + templateURL + `"}`,
 			wantCalls: []any{&cloudformation.UpdateStackInput{StackName: aws.String("shop"), TemplateURL: aws.String(templateURL)}},
@@ -284,6 +326,26 @@ func TestCloudFormationActions(t *testing.T) {
 			want: `{"stack_name":"shop","stack_id":"stack/shop/1","operation_id":"op-1"}`,
 		},
 	})
+}
+
+// A stack list cut short must not look complete, so a refusal part way
+// through fails the whole call.
+func TestDescribeStacksFailsWhenALaterPageIsRefused(t *testing.T) {
+	refusal := &smithy.GenericAPIError{Code: "Throttling", Message: "slow down"}
+	fake := &fakeAWS{answers: map[string]any{"DescribeStacks": []any{
+		&cloudformation.DescribeStacksOutput{
+			Stacks:    []cfntypes.Stack{{StackName: aws.String("one")}},
+			NextToken: aws.String("page-2"),
+		},
+		refusal,
+	}}}
+	result, err := execute(fake, "cloudformation.DescribeStacks", `{}`)
+	if !errors.Is(err, refusal) {
+		t.Fatalf("error = %v, want the refusal from AWS", err)
+	}
+	if result.Output != nil {
+		t.Errorf("output = %s, want none", result.Output)
+	}
 }
 
 // TestActionsFailWhenAWSRefuses checks that a refusal from AWS reaches the
