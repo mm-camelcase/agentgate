@@ -1,8 +1,8 @@
 # M5 manual verification
 
-> Status: automated acceptance is green. The two manual demos below still
-> need to be run by the operator against Claude Code/Codex and a real AWS
-> account.
+> The acceptance tests cover approvals. The two demos below run
+> them with Claude Code or Codex as the client and an AWS account of your
+> own.
 
 ## 1. Configure roles
 

@@ -1,6 +1,6 @@
 # Security notes
 
-One page. It tells an agent and a reviewer what matters in this repo. The full list of gaps is `docs/limitations.md`. The target design is in `docs/design.md`, section 11.
+One page. It tells an agent and a reviewer what matters in this repo. What to set up around the gateway is in `docs/running-safely.md`. The target design is in `docs/design.md`, section 11.
 
 ## What is worth protecting
 
@@ -35,7 +35,7 @@ One page. It tells an agent and a reviewer what matters in this repo. The full l
 
 ## Known gaps
 
-`docs/limitations.md` lists sixteen, each checked against the code. These matter most for a change here:
+`docs/running-safely.md` covers sixteen points, each checked against the code. These matter most for a change here:
 
 - An agent with a shell can approve its own request. `approvals approve` has no authentication.
 - Over stdio, an agent that speaks MCP itself can answer an in-band approval prompt. Over HTTP it is never sent one.
