@@ -1,10 +1,8 @@
 # M6: MCP over HTTP
 
-> Status: the HTTP transport and the token per agent are built and tested
-> against faked AWS. The Dockerfile and a Compose file for the gateway alone
-> are built, and `deploy/compose/check.sh` tests them without AWS. Postgres
-> and Terraform from the M6 spec are not built. No run against a real AWS
-> account is recorded.
+> The HTTP transport and the token per agent are covered by acceptance tests.
+> The Dockerfile and the Compose file for the gateway are tested by
+> `deploy/compose/check.sh`. None of these needs an AWS account.
 
 ## What this mode is for
 
@@ -19,7 +17,8 @@ Before you rely on it:
 - **Run the gateway as a user the agent cannot become.** Keep the config, the
   policies, the tool catalogue, the data directory and the AWS credentials
   readable by that user only. An agent whose user can use `sudo` or Docker can
-  become any user on that host. The gateway does not check any of this.
+  become any user on that host. Setting this up is your part: the gateway
+  takes it as given.
 - **Approve from the gateway's side.** An agent connected over HTTP is never
   sent an approval prompt, because it could answer the prompt itself. A call
   that needs approval waits until someone runs `agentgate approvals approve`
@@ -102,16 +101,16 @@ What the container gives you:
 - An agent on the host that cannot use Docker can reach it only over HTTP, with
   its own token.
 
-What it does not give you:
+What you set up around it:
 
-- **Anyone who can use Docker on the host is root on it.** An agent whose user
-  is in the `docker` or `sudo` group can enter the container, read the volume
-  and approve its own calls. Run the agent as a user in neither group.
-- **The config file is on the host.** Keep `awsgw.yaml` and this folder owned by
-  a user the agent cannot become. An agent that can edit it can add itself a
-  token or map an account to `dev`.
-- **No AWS credentials are set up.** How the gateway gets them is still an open
-  decision. Until then every call that reaches AWS fails with `broker_error`.
+- **Run the agent as a user in neither the `docker` nor the `sudo` group.**
+  Anyone who can use Docker on the host is root on it. An agent with that
+  access can enter the container, read the volume and approve its own calls.
+- **Keep `awsgw.yaml` and this folder owned by a user the agent cannot
+  become.** The config file is on the host. An agent that can edit it can add
+  itself a token or map an account to `dev`.
+- **Supply the gateway's AWS credentials.** The Compose file sets none, and a
+  call that reaches AWS returns `broker_error` until the gateway has them.
 
 To approve or deny a waiting call:
 
@@ -120,8 +119,8 @@ docker compose exec gateway /usr/local/bin/agentgate approvals list --config /et
 docker compose exec gateway /usr/local/bin/agentgate approvals approve <id> --config /etc/awsgw/awsgw.yaml
 ```
 
-There is no health check yet. The image has no shell to run one with, and a
-request without a token would write an audit event each time.
+The container has no health check. The image has no shell to run one with,
+and a request without a token would write an audit event each time.
 
 ## Bearer tokens must not cross a network unencrypted
 

@@ -150,7 +150,7 @@ The source for this table is [`specs/README.md`](specs/README.md).
 - **One gateway on one machine.** The catalogue, the policy files and the SQLite audit store sit beside it.
 - **Each role serves one AWS account.** A call that names any other account is refused, and a session policy narrows every call to the tool's actions and region.
 - **A person approves at the gateway's command line**, with `agentgate approvals approve` or `deny`.
-- **Running it yourself:** [`docs/SECURITY.md`](docs/SECURITY.md) says what to protect and where the trust boundaries are.
+- **Running it yourself:** [`docs/running-safely.md`](docs/running-safely.md) says what to set up around the gateway, and [`docs/SECURITY.md`](docs/SECURITY.md) says what to protect and where the trust boundaries are.
 
 ## Work on it
 

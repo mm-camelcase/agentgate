@@ -1,8 +1,8 @@
 # M4 manual verification
 
-> Status: automated acceptance (fake STS/AWS) is green. The one-time demo
-> against a real AWS account below is the remaining Definition-of-done step —
-> it needs real credentials and must be run by the operator.
+> The acceptance tests cover this path with stand-ins for STS and AWS. The
+> steps below run it once against an AWS account of your own, with your own
+> credentials.
 
 ## 1. Create the readonly role (once)
 

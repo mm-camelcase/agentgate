@@ -66,7 +66,7 @@ Conventions:
 
 - `make check` passes and its output is shown.
 - The acceptance tests for the current milestone pass verbatim.
-- `README.md` and `docs/limitations.md` still match what the code does.
+- `README.md` and `docs/running-safely.md` still match what the code does.
 
 ## Pointers
 
@@ -74,4 +74,4 @@ Conventions:
 - `schemas/`: source of truth for all shared data shapes.
 - `docs/design.md`: full architecture (context, not contract).
 - `docs/phase-1-build-plan.md` and `docs/phase-2-build-plan.md`: milestones and roadmap (context, not contract).
-- `docs/SECURITY.md`: what must be protected and what must never happen. `docs/limitations.md`: what the current build does not protect against.
+- `docs/SECURITY.md`: what must be protected and what must never happen. `docs/running-safely.md`: what to set up around the gateway so its controls hold.
