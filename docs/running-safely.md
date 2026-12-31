@@ -20,8 +20,9 @@ The first five points are what "apart" means.
    `agentgate approvals approve <id>` asks for no sign-in of its own. It
    acts for whoever runs it and records `resolved_by` as the `user_id` from
    config. Keep it in the hands of the people who approve: anyone who can run
-   it as the gateway's user can approve. An agent connected over HTTP is never sent an approval prompt,
-   whatever the policy says, and a test checks that.
+   it as the gateway's user can approve. An agent connected over HTTP is
+   never sent an approval prompt, whatever the policy says, and a test checks
+   that.
 
 2. **Give AWS credentials to the gateway and none to the agent.** Nothing
    sent to an HTTP agent contains a credential, and a test checks that. Keep
@@ -49,16 +50,17 @@ The first five points are what "apart" means.
    rebuild the chain, or drop its newest events, and it would still verify.
    A head hash stored where the gateway's user cannot write shows both. The
    append-only rule is held by a test that scans the source, and the database
-   does not enforce it. Arguments of mutating and destructive calls are in the chain as a
-   digest.
+   does not enforce it. Arguments of mutating and destructive calls are in
+   the chain as a digest.
 
 **Use the two local modes for trying the tools.** `agentgate serve --stdio`
 and `agentgate tools call` run the gateway as the agent's own user, usually in
 a process the agent started. The five points above then rest on that user
 alone:
 
-- An `in_band` approval is a prompt sent to the agent's own MCP client, and
-  the baseline policy uses `in_band` for every mutating tool.
+- Over stdio, an `in_band` approval is a prompt sent to the agent's own MCP
+  client, which an agent that speaks MCP can answer itself. The baseline
+  policy uses `in_band` for every mutating tool.
 - `tools call` loads AWS credentials through the default chain inside the
   process the agent launched, and a stdio server inherits the environment of
   the agent client that started it.
