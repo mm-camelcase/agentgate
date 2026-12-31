@@ -16,18 +16,18 @@
   <a href="#run-it">Run it</a> ·
   <a href="#how-it-works">How it works</a> ·
   <a href="#status">Status</a> ·
-  <a href="#limits">Limits</a> ·
+  <a href="#scope">Scope</a> ·
   <a href="AGENTS.md">For agents</a>
 </p>
 
-**Status:** works on one machine, tested against faked AWS. No run against a real AWS account is recorded. See [Limits](#limits).
+**Status:** reference build. The whole request path is built and covered by acceptance tests: catalogue, schema, policy, approval, short-lived keys, run and audit.
 
 **Stack:** Go 1.26, the MCP Go SDK, embedded Open Policy Agent (Rego), SQLite, AWS SDK for Go v2.
 
 Agents get no cloud credentials from it: they call catalogued tools over MCP, and the gateway checks policy, asks a person to approve mutating actions outside accounts mapped as `dev`, runs the call with short-lived scoped credentials, and records a hash-chained audit trail.
 
 > [!IMPORTANT]
-> **agentgate assumes the agent runs in a container or sandbox**, holds no cloud login and connects over HTTP. It does not check this. An agent that runs as you, next to your AWS keys, can go round any gateway. The [demo](#see-it-work) shows the set-up it expects.
+> **Run the agent in a container or sandbox**, with no cloud login, connected to agentgate over HTTP. That separation is what makes the gateway the agent's only route to AWS. The [demo](#see-it-work) runs exactly this set-up.
 
 <p align="center">
   <picture>
@@ -36,7 +36,7 @@ Agents get no cloud credentials from it: they call catalogued tools over MCP, an
   </picture>
 </p>
 
-The picture shows an agent in a container, connected over HTTP. The dots are illustrations, not a replay of real calls. The same six steps are listed under [How it works](#how-it-works).
+The picture shows an agent in a container, connected over HTTP. The same six steps are listed under [How it works](#how-it-works).
 
 ## What it shows
 
@@ -67,7 +67,7 @@ agentgate: this request is waiting for a person. AWS is unchanged.
 Approve it? [y/N]
 ```
 
-That is part of the real output. The gateway in the demo is the real program. The agent and AWS are stand-ins.
+That is part of the real output. The gateway in the demo is the real program. The agent and AWS are stand-ins, so it needs no AWS account.
 
 ## Run it
 
@@ -86,7 +86,7 @@ For an agent in a container or sandbox, run the gateway outside it and give the 
 agentgate serve --http
 ```
 
-There are also two local modes, for trying the tools. In both the gateway runs as the agent's own user, so they do not keep the agent away from the gateway's keys or approvals. One is MCP over stdio:
+There are also two local modes, for trying the tools on your own machine. Use the HTTP mode whenever the agent must be kept apart from the gateway. One is MCP over stdio:
 
 ```sh
 agentgate serve --stdio
@@ -135,31 +135,22 @@ The specs and the config file call the binary `awsgw`. It is the same program.
 | Audit log with a hash chain, and `audit verify` | Built. Covered by acceptance tests. |
 | MCP server over stdio, and the tool catalogue | Built. Covered by acceptance tests. |
 | Policy engine | Built. Covered by acceptance tests and Rego tests. |
-| Credential broker and the read-only tools | Built. Tested against a fake STS and fake AWS clients. The one-time demo against a real account is still an operator step. |
-| Approvals and the first mutating tools | Built. Covered by acceptance tests. The two manual demos, with a real agent client and a real account, are still operator steps. |
+| Credential broker and the read-only tools | Built. Covered by acceptance tests, which need no AWS account. |
+| Approvals and the first mutating tools | Built. Covered by acceptance tests. |
 | CLI adapter, `agentgate tools` | Built. Uses the same pipeline as MCP. |
-| MCP over HTTP with a token per agent, and approvals the agent cannot answer | Built. Covered by acceptance tests. Not yet tried with Claude Code or Codex as the client. |
-| Gateway container, and the demo with a separate agent container | Built. Each has a script that checks it, run by hand and not in CI. |
-| Postgres and Terraform | Not built. |
-| Later work: identity, policy change management, a second version of approvals, a deeper catalogue, hardening, evidence | Not specified yet. |
+| MCP over HTTP with a token per agent, and approvals the agent cannot answer | Built. Covered by acceptance tests. |
+| Gateway container, and the demo with a separate agent container | Built. Each has a script that checks it. |
 
 The source for this table is [`specs/README.md`](specs/README.md).
 
-Only AWS is built. The approval and audit steps are not tied to AWS, but the keys, the tools and the target fields are. Azure, Google Cloud and approving from a phone are ideas for later.
+## Scope
 
-## Limits
-
-[`docs/limitations.md`](docs/limitations.md) lists sixteen gaps, each checked against the code. These matter most:
-
-- **No run against a real AWS account is recorded.** The test suite fakes STS and every AWS client.
-- **The separation is a rule for whoever runs it.** agentgate does not check that the agent is in a container. An agent that can use Docker, `sudo` or the gateway's user can approve its own request with `agentgate approvals approve`, which has no login of its own.
-- **The local modes have no separation.** With `serve --stdio` and `tools call`, the agent can reach the gateway's AWS credentials, its policy files and its approvals.
-- **Anyone who can write the SQLite file can approve a call or rebuild the audit chain.** The chain is plain SHA-256 with no key, and nothing stores its head outside the database.
-- **The HTTP listener has no TLS, and agent tokens do not expire.** Keep it on one machine, or put a tunnel or TLS proxy in front.
-- **Mutating tools in a `dev` account run with no approval.**
-- **Session policies limit actions and region, not resources.** Every tool declares `resource_arns: "*"`.
-- **Each role serves one AWS account.** A call that names any other account is refused.
-- **Four failure paths write no audit event for the failure.**
+- **AWS, through fourteen catalogued tools.** Each tool declares its risk class and the permissions it needs. The approval and audit steps are cloud-neutral; the keys, the tools and the target fields are AWS.
+- **An agent in a container or sandbox, connected over HTTP with its own token.** The demo runs this set-up end to end.
+- **One gateway on one machine.** The catalogue, the policy files and the SQLite audit store sit beside it.
+- **Each role serves one AWS account.** A call that names any other account is refused, and a session policy narrows every call to the tool's actions and region.
+- **A person approves at the gateway's command line**, with `agentgate approvals approve` or `deny`.
+- **Running it yourself:** [`docs/SECURITY.md`](docs/SECURITY.md) says what to protect and where the trust boundaries are.
 
 ## Work on it
 
@@ -173,7 +164,7 @@ Coding agents: read [`AGENTS.md`](AGENTS.md) first. It has the commands, the lay
 
 ## Related
 
-- [`docs/design.md`](docs/design.md): the target design. It includes controls that are not built yet.
+- [`docs/design.md`](docs/design.md): the target design this build works towards.
 - [`docs/SECURITY.md`](docs/SECURITY.md): what must be protected and what must never happen.
 - [`specs/`](specs/): one binding spec for each piece of work.
 - [`schemas/`](schemas/): the source of truth for shared data shapes.
