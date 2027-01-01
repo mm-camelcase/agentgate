@@ -12,8 +12,8 @@ in `schemas/`, **the schema wins** — stop and reconcile before coding.
 | M1 — Skeleton + audit spine | `M1-skeleton-audit.md` | ✅ implemented |
 | M2 — MCP server + catalogue (stubbed) | `M2-mcp-catalog.md` | ✅ implemented |
 | M3 — Policy engine (embedded OPA) | `M3-policy-engine.md` | ✅ implemented |
-| M4 — Broker + real read-only execution | `M4-broker-execution.md` | ✅ implemented (real-AWS demo pending — see README-M4.md) |
-| M5 — Approvals + first mutating tools | `M5-approvals.md` | ✅ implemented (manual demos pending — see README-M5.md) |
+| M4 — Broker + real read-only execution | `M4-broker-execution.md` | ✅ implemented (real-AWS run recorded in README-M4.md) |
+| M5 — Approvals + first mutating tools | `M5-approvals.md` | ✅ implemented (real-AWS run with in-chat approval recorded in README-M5.md) |
 | M6 — MCP over HTTP + gateway container | `M6-compose-deploy.md` | ✅ implemented |
 | M7–M12 — Phase 2 (identity, policy CM, approvals v2, catalogue depth, hardening, evidence) | not specced — see `docs/phase-2-build-plan.md` | 🔮 |
 | Postgres store + AWS deploy (moved out of M6 on 1 January 2027) | not specced — starting text at the end of `M6-compose-deploy.md` | 🔮 |
