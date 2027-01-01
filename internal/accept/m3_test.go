@@ -133,8 +133,8 @@ func TestM3GuardrailIAMWrite(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CallTool() error = %v", err)
 	}
-	if !result.IsError || !strings.Contains(callText(result), "guardrail") {
-		t.Fatalf("CallTool() = IsError %v text %q, want guardrail deny", result.IsError, callText(result))
+	if !result.IsError || callText(result) != stoppedBeforeRun("guardrail") {
+		t.Fatalf("CallTool() = IsError %v text %q, want guardrail deny and the not-executed note", result.IsError, callText(result))
 	}
 	events := eventsForTool(t, h.store, "iam.delete_role", "DECISION")
 	if events[len(events)-1].Payload["effect"] != "deny" {

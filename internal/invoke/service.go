@@ -67,6 +67,23 @@ type Result struct {
 	Structured   any
 	IsError      bool
 	ErrorMessage string
+	// NotExecuted is set on an error returned before the tool ran.
+	NotExecuted bool
+}
+
+// NotExecutedNote is the second line of an error returned before the tool
+// ran. It is fixed text: the class on the first line is still all the
+// agent learns about the reason.
+const NotExecutedNote = "not_executed: the gateway stopped this request before the tool ran"
+
+// ErrorText is the error as the agent sees it: the class, and for a request
+// that stopped before the tool ran the note that says so. Without it an agent
+// cannot tell a call that did not start from one that may have taken effect.
+func (r Result) ErrorText() string {
+	if r.NotExecuted {
+		return r.ErrorMessage + "\n" + NotExecutedNote
+	}
+	return r.ErrorMessage
 }
 
 func New(opts Options) (*Service, error) {
@@ -129,7 +146,7 @@ func (s *Service) Invoke(ctx context.Context, req InvokeRequest) (Result, error)
 	}
 	argsDigest, err := audit.PayloadDigestRaw(rawArgs)
 	if err != nil {
-		return errorResult("invalid arguments"), nil
+		return notExecuted("invalid arguments"), nil
 	}
 
 	if err := s.recordRequestReceived(ctx, req.SessionID, correlationID, tool, rawArgs, argsDigest); err != nil {
@@ -139,7 +156,7 @@ func (s *Service) Invoke(ctx context.Context, req InvokeRequest) (Result, error)
 		if recordErr := s.recordSchemaRejected(ctx, req.SessionID, correlationID, tool, err); recordErr != nil {
 			return Result{}, recordErr
 		}
-		return errorResult(err.Error()), nil
+		return notExecuted(err.Error()), nil
 	}
 	if !s.allowRate(req.SessionID, tool) {
 		decision := core.Decision{
@@ -151,7 +168,7 @@ func (s *Service) Invoke(ctx context.Context, req InvokeRequest) (Result, error)
 		if err := s.recordDecision(ctx, req.SessionID, correlationID, tool, decision); err != nil {
 			return Result{}, err
 		}
-		return errorResult(decision.ReasonClass), nil
+		return notExecuted(decision.ReasonClass), nil
 	}
 
 	decision, err := s.policy.Evaluate(ctx, s.policyInput(req.SessionID, req.Platform, tool, argsDigest, rawArgs))
@@ -181,18 +198,18 @@ func (s *Service) Invoke(ctx context.Context, req InvokeRequest) (Result, error)
 		return s.executeInvocation(ctx, start, inv, decision)
 	case core.DecisionRequireApproval:
 		if s.approvals == nil {
-			return errorResult(decision.ReasonClass), nil
+			return notExecuted(decision.ReasonClass), nil
 		}
 		if req.OutOfBand {
 			decision.Obligations.ApprovalChannel = string(core.ApprovalChannelOutOfBand)
 		}
 		parked, err := s.approvals.Park(ctx, inv, decision)
 		if err != nil {
-			return errorResult("approval_error"), nil
+			return notExecuted("approval_error"), nil
 		}
 		resolved, err := s.awaitApproval(ctx, req, parked)
 		if err != nil {
-			return errorResult("approval_error"), nil
+			return notExecuted("approval_error"), nil
 		}
 		switch resolved.Status {
 		case core.ApprovalStatusApproved:
@@ -201,16 +218,16 @@ func (s *Service) Invoke(ctx context.Context, req InvokeRequest) (Result, error)
 				if recordErr := s.recordExecutionFailed(ctx, req.SessionID, correlationID, tool, "frozen_args_mismatch", err); recordErr != nil {
 					return Result{}, recordErr
 				}
-				return errorResult("frozen_args_mismatch"), nil
+				return notExecuted("frozen_args_mismatch"), nil
 			}
 			return s.executeInvocation(ctx, start, frozenInv, decision)
 		case core.ApprovalStatusExpired:
-			return errorResult("approval_expired"), nil
+			return notExecuted("approval_expired"), nil
 		default:
-			return errorResult("approval_denied"), nil
+			return notExecuted("approval_denied"), nil
 		}
 	default:
-		return errorResult(decision.ReasonClass), nil
+		return notExecuted(decision.ReasonClass), nil
 	}
 }
 
@@ -265,14 +282,14 @@ func (s *Service) executeInvocation(ctx context.Context, start time.Time, inv co
 		if recordErr := s.recordExecutionFailed(ctx, inv.SessionID, inv.CorrelationID, inv.Tool, "broker_error", err); recordErr != nil {
 			return Result{}, recordErr
 		}
-		return errorResult("broker_error"), nil
+		return notExecuted("broker_error"), nil
 	}
 	creds, err := s.broker.Credentials(ctx, inv, decision)
 	if err != nil {
 		if recordErr := s.recordExecutionFailed(ctx, inv.SessionID, inv.CorrelationID, inv.Tool, "broker_error", err); recordErr != nil {
 			return Result{}, recordErr
 		}
-		return errorResult("broker_error"), nil
+		return notExecuted("broker_error"), nil
 	}
 
 	if err := s.recordExecutionStarted(ctx, inv.SessionID, inv.CorrelationID, inv.Tool); err != nil {
@@ -284,7 +301,7 @@ func (s *Service) executeInvocation(ctx context.Context, start time.Time, inv co
 		if recordErr := s.recordExecutionFailed(ctx, inv.SessionID, inv.CorrelationID, inv.Tool, errorClass, err); recordErr != nil {
 			return Result{}, recordErr
 		}
-		return errorResult(errorClass), nil
+		return executionFailed(errorClass), nil
 	}
 
 	duration := s.clock.Now().UTC().Sub(start)
@@ -321,10 +338,17 @@ func (s *Service) unknownTool(ctx context.Context, sessionID, correlationID, nam
 	if err := s.recordDecision(ctx, sessionID, correlationID, tool, decision); err != nil {
 		return Result{}, err
 	}
-	return errorResult(decision.ReasonClass), nil
+	return notExecuted(decision.ReasonClass), nil
 }
 
-func errorResult(message string) Result {
+// notExecuted is an error from a step before the tool runs.
+func notExecuted(message string) Result {
+	return Result{IsError: true, ErrorMessage: message, NotExecuted: true}
+}
+
+// executionFailed is an error from running the tool. The call may have taken
+// effect, so it carries no note.
+func executionFailed(message string) Result {
 	return Result{IsError: true, ErrorMessage: message}
 }
 

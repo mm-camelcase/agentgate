@@ -338,7 +338,7 @@ func TestM5Deny(t *testing.T) {
 	h.ticks <- time.Now()
 
 	result := receiveToolResult(t, ch)
-	if !result.IsError || callText(result) != "approval_denied" {
+	if !result.IsError || callText(result) != stoppedBeforeRun("approval_denied") {
 		t.Fatalf("CallTool() = IsError %v text %q, want approval_denied only", result.IsError, callText(result))
 	}
 	if h.executor.count() != 0 {
@@ -361,7 +361,7 @@ func TestM5Expiry(t *testing.T) {
 	h.ticks <- time.Now()
 
 	result := receiveToolResult(t, ch)
-	if !result.IsError || callText(result) != "approval_expired" {
+	if !result.IsError || callText(result) != stoppedBeforeRun("approval_expired") {
 		t.Fatalf("CallTool() = IsError %v text %q, want approval_expired", result.IsError, callText(result))
 	}
 	stored, ok, err := h.store.GetApproval(context.Background(), approval.ApprovalID)
@@ -402,7 +402,7 @@ func TestM5TOCTOUGuard(t *testing.T) {
 	h.ticks <- time.Now()
 
 	result := receiveToolResult(t, ch)
-	if !result.IsError || callText(result) != "frozen_args_mismatch" {
+	if !result.IsError || callText(result) != stoppedBeforeRun("frozen_args_mismatch") {
 		t.Fatalf("CallTool() = IsError %v text %q, want frozen_args_mismatch", result.IsError, callText(result))
 	}
 	if h.executor.count() != 0 {
@@ -570,7 +570,7 @@ func TestM5UnansweredPromptExpires(t *testing.T) {
 	h.ticks <- time.Now()
 
 	result := receiveToolResult(t, ch)
-	if !result.IsError || callText(result) != "approval_expired" {
+	if !result.IsError || callText(result) != stoppedBeforeRun("approval_expired") {
 		t.Fatalf("CallTool() = IsError %v text %q, want approval_expired", result.IsError, callText(result))
 	}
 	prompt.wait(t, prompt.withdrawn, "withdrawn")

@@ -68,7 +68,7 @@ func TestAccountBindingMismatchDeniedBeforeAssumeRole(t *testing.T) {
 			if err != nil {
 				t.Fatalf("CallTool() error = %v", err)
 			}
-			if !result.IsError || callText(result) != "broker_error" {
+			if !result.IsError || callText(result) != stoppedBeforeRun("broker_error") {
 				t.Fatalf("CallTool() = IsError %v text %q, want broker_error only", result.IsError, callText(result))
 			}
 			if _, calls := h.sts.snapshot(); calls != 0 {
@@ -118,7 +118,7 @@ func TestAccountBindingApprovalDoesNotOverrideMismatch(t *testing.T) {
 	h.ticks <- time.Now()
 
 	result := receiveToolResult(t, ch)
-	if !result.IsError || callText(result) != "broker_error" {
+	if !result.IsError || callText(result) != stoppedBeforeRun("broker_error") {
 		t.Fatalf("CallTool() = IsError %v text %q, want broker_error only", result.IsError, callText(result))
 	}
 	if _, calls := h.sts.snapshot(); calls != 0 {
@@ -203,7 +203,7 @@ func TestAccountBindingSessionInAnotherAccountDiscarded(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CallTool() error = %v", err)
 	}
-	if !result.IsError || callText(result) != "broker_error" {
+	if !result.IsError || callText(result) != stoppedBeforeRun("broker_error") {
 		t.Fatalf("CallTool() = IsError %v text %q, want broker_error only", result.IsError, callText(result))
 	}
 	if _, calls := h.sts.snapshot(); calls != 1 {

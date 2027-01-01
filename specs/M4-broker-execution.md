@@ -112,6 +112,16 @@ type ExecResult struct {
     filtered output); EXECUTION_FAILED (error_class: `timeout`,
     `aws_error`, `broker_error`, `output_policy`) instead when it fails —
     the agent gets a tool error naming only the error_class.
+    **Amended 1 January 2027, owner decision:** a tool error returned
+    before EXECUTION_STARTED carries a fixed second line,
+    `not_executed: the gateway stopped this request before the tool ran`.
+    That covers a denial, a refused or expired approval, a broker refusal
+    and arguments the schema rejects, in M2, M3 and M5 as well as here. An
+    agent shown `broker_error` alone could not tell a call that never
+    started from one that may have taken effect. The first line is still
+    the class and nothing else about the reason. An error after
+    EXECUTION_STARTED stays the class alone, because the AWS call may have
+    taken effect. The acceptance tests for these paths assert both lines.
   - `allow` + any other risk class (possible: M3's baseline allows mutating
     in dev) => same pipeline, same readonly role. AMENDED during
     implementation — the original clause here ("treat as deny,

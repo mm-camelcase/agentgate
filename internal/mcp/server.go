@@ -257,7 +257,7 @@ func (g *Server) toolHandler(tool core.ToolDef) sdk.ToolHandler {
 
 func (g *Server) toolResult(result invoke.Result) *sdk.CallToolResult {
 	if result.IsError {
-		return g.toolError(result.ErrorMessage)
+		return g.toolError(result.ErrorText())
 	}
 	return &sdk.CallToolResult{
 		Content:           []sdk.Content{&sdk.TextContent{Text: string(result.Output)}},

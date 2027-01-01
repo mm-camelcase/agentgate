@@ -167,7 +167,7 @@ func toolsCallCommand() *cobra.Command {
 				return err
 			}
 			if result.IsError {
-				return fmt.Errorf("%s", result.ErrorMessage)
+				return fmt.Errorf("%s", result.ErrorText())
 			}
 			fmt.Fprintln(cmd.OutOrStdout(), string(result.Output))
 			return nil

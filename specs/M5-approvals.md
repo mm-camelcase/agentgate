@@ -85,9 +85,10 @@ approval record, its transitions, and the Store method signatures.
 - **`internal/mcp` pipeline**: DECISION(require_approval) => Park => Await =>
   approved: CREDENTIAL_ISSUED (mutate role) + execute as in M4;
   denied/expired: tool error with reason_class `approval_denied` /
-  `approval_expired` (nothing else). While parked, send MCP progress
-  notifications every poll tick if the SDK supports them on server-initiated
-  basis, so client timeouts don't fire (see D5.2).
+  `approval_expired` (nothing else about the reason; the fixed
+  `not_executed` line amended into M4 follows it). While parked, send MCP
+  progress notifications every poll tick if the SDK supports them on
+  server-initiated basis, so client timeouts don't fire (see D5.2).
 - **New mutating tool YAMLs** (tight blast radius, exact permissions):
   `ec2.reboot_instance` (mutating), `s3.put_lifecycle_rule` (mutating),
   `cloudformation.update_stack` (**destructive** — lands out_of_band under
