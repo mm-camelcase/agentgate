@@ -518,6 +518,97 @@ func TestM5InBandElicitationRoundTrip(t *testing.T) {
 	}
 }
 
+// openPrompt is a client that shows the approval prompt and never answers it.
+type openPrompt struct {
+	opened    chan struct{}
+	withdrawn chan struct{}
+	released  chan struct{}
+	release   func()
+}
+
+func newOpenPrompt() *openPrompt {
+	p := &openPrompt{
+		opened:    make(chan struct{}),
+		withdrawn: make(chan struct{}),
+		released:  make(chan struct{}),
+	}
+	p.release = sync.OnceFunc(func() { close(p.released) })
+	return p
+}
+
+func (p *openPrompt) handle(ctx context.Context, _ *sdkmcp.ElicitRequest) (*sdkmcp.ElicitResult, error) {
+	close(p.opened)
+	select {
+	case <-ctx.Done():
+		close(p.withdrawn)
+		return nil, ctx.Err()
+	case <-p.released:
+		return &sdkmcp.ElicitResult{Action: "cancel"}, nil
+	}
+}
+
+func (p *openPrompt) wait(t *testing.T, ch <-chan struct{}, what string) {
+	t.Helper()
+	select {
+	case <-ch:
+	case <-time.After(5 * time.Second):
+		t.Fatalf("approval prompt was not %s", what)
+	}
+}
+
+func TestM5UnansweredPromptExpires(t *testing.T) {
+	t.Parallel()
+
+	prompt := newOpenPrompt()
+	h := newM5Harness(t, m5Options{clientOptions: &sdkmcp.ClientOptions{ElicitationHandler: prompt.handle}})
+	t.Cleanup(prompt.release)
+
+	ch := h.callAsync("ecs.restart_service", restartArgs(prodAccount))
+	prompt.wait(t, prompt.opened, "opened")
+	approval := h.pendingApproval(t)
+	h.clock.Set(approval.ExpiresAt.Add(time.Second))
+	h.ticks <- time.Now()
+
+	result := receiveToolResult(t, ch)
+	if !result.IsError || callText(result) != "approval_expired" {
+		t.Fatalf("CallTool() = IsError %v text %q, want approval_expired", result.IsError, callText(result))
+	}
+	prompt.wait(t, prompt.withdrawn, "withdrawn")
+	if h.executor.count() != 0 {
+		t.Fatalf("executor calls = %d, want 0", h.executor.count())
+	}
+	events := eventsForTool(t, h.store, "ecs.restart_service", "APPROVAL_PENDING")
+	want := []string{"REQUEST_RECEIVED", "DECISION", "APPROVAL_PENDING", "APPROVAL_EXPIRED"}
+	if fmt.Sprint(eventTypes(events)) != fmt.Sprint(want) {
+		t.Fatalf("event types = %v, want %v", eventTypes(events), want)
+	}
+}
+
+func TestM5CLIDecisionEndsAnOpenPrompt(t *testing.T) {
+	t.Parallel()
+
+	prompt := newOpenPrompt()
+	h := newM5Harness(t, m5Options{clientOptions: &sdkmcp.ClientOptions{ElicitationHandler: prompt.handle}})
+	t.Cleanup(prompt.release)
+
+	ch := h.callAsync("ecs.restart_service", restartArgs(prodAccount))
+	prompt.wait(t, prompt.opened, "opened")
+	approval := h.pendingApproval(t)
+	if _, err := h.coord.Resolve(context.Background(), approval.ApprovalID, core.ApprovalStatusApproved, "ok", ""); err != nil {
+		t.Fatalf("Resolve(approved) error = %v", err)
+	}
+	h.ticks <- time.Now()
+
+	result := receiveToolResult(t, ch)
+	if result.IsError {
+		t.Fatalf("CallTool() IsError: %s", callText(result))
+	}
+	prompt.wait(t, prompt.withdrawn, "withdrawn")
+	if h.executor.count() != 1 {
+		t.Fatalf("executor calls = %d, want 1", h.executor.count())
+	}
+}
+
 func TestM5ReadonlyPathUntouched(t *testing.T) {
 	t.Parallel()
 

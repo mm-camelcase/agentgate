@@ -58,6 +58,10 @@ approval record, its transitions, and the Store method signatures.
   differs from the above, the SDK wins and this spec's *content list* still
   applies.** Client lacks the capability, or elicitation errors => fall
   through silently to CLI-only waiting (the call just blocks).
+  **Amended 1 January 2027, owner decision:** the elicitation runs beside
+  `Await`, not before it. A prompt nobody answers ends at `expires_at` with
+  `approval_expired`, and a decision made from the CLI ends the call while
+  the prompt is still open. The gateway withdraws the prompt in both cases.
   When channel == `out_of_band`, NEVER elicit — CLI is the only path
   (design §5's caveat; this is the anti-prompt-injection route).
 - **CLI channel**:
@@ -141,6 +145,9 @@ reaper, web console, HTTP transport (M6).
    args; a *different* args payload sent by the agent mid-park does not
    change what was presented (frozen row wins). The message is three lines:
    the tool on the first and the frozen arguments on the second.
+   A prompt left open does not outlive the approval: past `expires_at` the
+   agent gets `approval_expired`, and a CLI approval completes the call. The
+   client fake sees its prompt withdrawn both times.
 8. **Readonly path untouched**: read_only allow does not create approval rows.
 9. **Same-transaction property**: force AppendAudit failure during
    CreateApproval (fault-injecting store wrapper) => no approval row exists.

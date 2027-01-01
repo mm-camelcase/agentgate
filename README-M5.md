@@ -60,6 +60,8 @@ mutate role, and the audit chain verifies.
 Use a client that advertises MCP elicitation support. For an `in_band`
 approval, the gateway sends a prompt with an optional `reason` field. Accept
 approves the call. Decline, or closing the prompt, refuses it.
+A prompt nobody answers ends at the approval's expiry: the agent is told
+`approval_expired` and the gateway withdraws the prompt.
 The presentation is rendered from the frozen canonical approval row and its
 `presented_digest` is recorded on `APPROVAL_RESOLVED`.
 
