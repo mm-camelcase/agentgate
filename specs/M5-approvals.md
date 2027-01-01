@@ -40,12 +40,14 @@ approval record, its transitions, and the Store method signatures.
   the canonical JSON of exactly that rendered content. The user's response
   resolves the approval with resolved_by = config `user_id`.
   **Amended 1 January 2027, owner decision:** the elicitation message shows
-  that content as labelled lines: the tool and version on the first line,
-  then the target, then one line per argument in key order, then
-  `expires_at`. Argument values are printed as JSON escaped to printable
-  ASCII, so a value cannot add a line of its own or hide text.
-  `presented_digest` is unchanged: it is the digest of the content, not of
-  its layout.
+  that content in three lines, because clients show only the first few
+  lines of a prompt: the tool, its version and the target on the first, the
+  arguments as `key=value` pairs in key order on the second, and
+  `expires_at` on the third. An `account` or `region` argument that repeats
+  the target is shown once, in the target. Argument values are printed as
+  JSON escaped to printable ASCII, so a value cannot add a line of its own
+  or hide text. `presented_digest` is unchanged: it is the digest of the
+  content, not of its layout.
   **Per CLAUDE.md: read the MCP go-sdk source in the module cache for the
   real elicitation API before writing any of this; if the SDK's shape
   differs from the above, the SDK wins and this spec's *content list* still
@@ -132,8 +134,8 @@ reaper, web console, HTTP transport (M6).
 7. **In-band elicitation round trip**: client fake answers approve =>
    completes; presented_digest recorded and recomputable from the frozen
    args; a *different* args payload sent by the agent mid-park does not
-   change what was presented (frozen row wins). The message names the tool
-   on its first line and carries each frozen argument on a line of its own.
+   change what was presented (frozen row wins). The message is three lines:
+   the tool on the first and the frozen arguments on the second.
 8. **Readonly path untouched**: read_only allow does not create approval rows.
 9. **Same-transaction property**: force AppendAudit failure during
    CreateApproval (fault-injecting store wrapper) => no approval row exists.

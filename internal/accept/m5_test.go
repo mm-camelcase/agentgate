@@ -500,11 +500,14 @@ func TestM5InBandElicitationRoundTrip(t *testing.T) {
 		t.Fatalf("CallTool() IsError: %s", callText(result))
 	}
 	message := messageSeen.Load().(string)
-	if !strings.HasPrefix(message, "Approval requested: ecs.restart_service v") {
+	if !strings.HasPrefix(message, "Approve ecs.restart_service v") {
 		t.Fatalf("elicitation message = %q, want the tool on the first line", message)
 	}
-	if !strings.Contains(message, "\n  service: \"api\"\n") {
-		t.Fatalf("elicitation message = %q, want frozen args, one per line", message)
+	if !strings.Contains(message, ` service="api"`) {
+		t.Fatalf("elicitation message = %q, want frozen args on the args line", message)
+	}
+	if lines := strings.Count(message, "\n") + 1; lines != 3 {
+		t.Fatalf("elicitation message has %d lines, want 3: %q", lines, message)
 	}
 	approvals, err := h.store.ListApprovals(context.Background(), string(core.ApprovalStatusApproved), 10)
 	if err != nil {

@@ -87,10 +87,12 @@ func approvalPresentation(approval core.Approval) (map[string]any, string, strin
 	return presentation, presentedDigest, message, nil
 }
 
-// approvalMessage renders the presentation as labelled lines, one per field
-// and one per argument. A client that clips long lines then still shows the
-// whole change. It shows every value the digest covers and nothing else, all
-// of it from the frozen approval row.
+// approvalMessage renders the presentation in three lines: the tool and its
+// target, then the arguments, then the expiry. Clients show only the first
+// few lines of a prompt, so the whole change has to sit in them. It shows
+// every value the digest covers and nothing else, all of it from the frozen
+// approval row. An account or region argument that repeats the target is
+// shown once, in the target.
 //
 // Argument values are printed as JSON escaped to ASCII. A value can therefore
 // not start a line of its own, and cannot hide or reorder text with control
@@ -104,26 +106,34 @@ func approvalMessage(approval core.Approval) (string, error) {
 	if err := json.Unmarshal(canonical, &args); err != nil {
 		return "", fmt.Errorf("decode frozen args: %w", err)
 	}
-	keys := make([]string, 0, len(args))
-	for key := range args {
-		keys = append(keys, key)
+	inTarget := map[string]string{"account": approval.Target.Account, "region": approval.Target.Region}
+	pairs := make([]string, 0, len(args))
+	for key, value := range args {
+		if shown, ok := inTarget[key]; ok && sameJSONString(value, shown) {
+			continue
+		}
+		pairs = append(pairs, plainOrQuoted(key)+"="+asciiJSON(value))
 	}
-	sort.Strings(keys)
+	sort.Strings(pairs)
+	if len(pairs) == 0 {
+		pairs = append(pairs, "none")
+	}
 
 	var b strings.Builder
-	fmt.Fprintf(&b, "Approval requested: %s v%d\n", plainOrQuoted(approval.Tool), approval.ToolVersion)
-	fmt.Fprintf(&b, "target: %s / %s / %s\n",
+	fmt.Fprintf(&b, "Approve %s v%d on %s / %s / %s?\n", plainOrQuoted(approval.Tool), approval.ToolVersion,
 		plainOrQuoted(approval.Target.Env), plainOrQuoted(approval.Target.Account), plainOrQuoted(approval.Target.Region))
-	if len(keys) == 0 {
-		b.WriteString("args: none\n")
-	} else {
-		b.WriteString("args:\n")
-		for _, key := range keys {
-			fmt.Fprintf(&b, "  %s: %s\n", plainOrQuoted(key), asciiJSON(args[key]))
-		}
-	}
+	fmt.Fprintf(&b, "args: %s\n", strings.Join(pairs, " "))
 	fmt.Fprintf(&b, "expires_at: %s", approval.ExpiresAt.UTC().Format(time.RFC3339Nano))
 	return b.String(), nil
+}
+
+// sameJSONString reports whether raw is the JSON string for want.
+func sameJSONString(raw json.RawMessage, want string) bool {
+	var got string
+	if err := json.Unmarshal(raw, &got); err != nil {
+		return false
+	}
+	return got == want
 }
 
 // plainOrQuoted returns a label as it is when it is made of letters, digits
