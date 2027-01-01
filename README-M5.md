@@ -72,6 +72,79 @@ User: approve, reason "operator approved restart"
 awsgw: executes through awsgw-mutate
 ```
 
+## 4. Recorded run, 1 January 2027
+
+One run against a real AWS account in eu-west-1, mapped as `prod`. Claude
+Code was the agent over stdio, so each approval arrived as a form in the
+chat. `awsgw-mutate` was cut down to the lifecycle actions on one demo
+bucket.
+
+### Approved
+
+```text
+User:        Add a lifecycle rule to the bucket awsgw-demo-<ACCOUNT>-euw1 in
+             eu-west-1: id expire-tmp, prefix tmp/, expire after 7 days.
+Claude:      calls s3.put_lifecycle_rule
+Claude Code: MCP server "awsgw" requests your input
+             Approval requested: {"args":{"account":"<ACCOUNT>","bucket":"awsgw-demo-<ACCOUNT>-euw1",…
+             action: approve    reason: test
+User:        Accept
+awsgw:       runs the call through awsgw-mutate
+Claude:      I added the lifecycle rule expire-tmp to awsgw-demo-<ACCOUNT>-euw1
+             in eu-west-1. The tool reports 1 lifecycle rule on the bucket
+             after the change.
+```
+
+The gateway's audit log, from `agentgate audit list`:
+
+```text
+37  18:25:47Z  REQUEST_RECEIVED     claude-code  01MB980DGVP2TGZGG9CPTQWXB6
+38  18:25:47Z  DECISION             awsgw        01MB980DGVP2TGZGG9CPTQWXB6   require_approval, in_band
+39  18:25:47Z  APPROVAL_PENDING     awsgw        01MB980DGVP2TGZGG9CPTQWXB6   frozen args 92b11118…, expires 18:40:47Z
+40  18:26:30Z  APPROVAL_RESOLVED    awsgw        01MB980DGVP2TGZGG9CPTQWXB6   resolved_by mark, presented 54d519aa…
+41  18:26:30Z  CREDENTIAL_ISSUED    awsgw        01MB980DGVP2TGZGG9CPTQWXB6   awsgw-mutate, ttl 900
+42  18:26:30Z  EXECUTION_STARTED    awsgw        01MB980DGVP2TGZGG9CPTQWXB6
+43  18:26:30Z  EXECUTION_COMPLETED  awsgw        01MB980DGVP2TGZGG9CPTQWXB6
+```
+
+CloudTrail for the same call, from `aws cloudtrail lookup-events`:
+
+```text
+18:26:30Z  sts  AssumeRole  role/awsgw-mutate  durationSeconds=900
+           roleSessionName=01MB980DGVP2TGZGG9CPTQWXB6
+           policy={"Statement":[{"Action":["s3:PutLifecycleConfiguration","s3:GetLifecycleConfiguration"],"Condition":{"StringEquals":{"aws:RequestedRegion":["eu-west-1"]}},"Effect":"Allow","Resource":["*"]}],"Version":"2012-10-17"}
+18:26:31Z  s3   PutBucketLifecycle  by assumed-role/awsgw-mutate/01MB980DGVP2TGZGG9CPTQWXB6
+           Rule: ID expire-tmp, Prefix tmp/, Expiration 7 days, Enabled
+```
+
+No credential existed until the approval resolved: `CREDENTIAL_ISSUED` and
+the `AssumeRole` in CloudTrail both come after `APPROVAL_RESOLVED`. The
+mutate role was assumed under the approval's ID, so the change in S3 traces
+back to the person who approved it.
+
+### Refused
+
+```text
+User:        Add another rule to the same bucket: id expire-logs, prefix
+             logs/, expire after 30 days.
+Claude:      calls s3.put_lifecycle_rule
+Claude Code: MCP server "awsgw" requests your input
+User:        Decline
+Claude:      The expire-logs rule was not added: the call came back with
+             approval_denied. I haven't retried it.
+```
+
+```text
+44  18:28:01Z  REQUEST_RECEIVED   claude-code  01MB984GK4KP9TXV63VJBH6RKS
+45  18:28:01Z  DECISION           awsgw        01MB984GK4KP9TXV63VJBH6RKS   require_approval, in_band
+46  18:28:01Z  APPROVAL_PENDING   awsgw        01MB984GK4KP9TXV63VJBH6RKS
+47  18:28:15Z  APPROVAL_RESOLVED  awsgw        01MB984GK4KP9TXV63VJBH6RKS   denied, resolved_by mark
+```
+
+The log stops there: no `CREDENTIAL_ISSUED`, and CloudTrail has no
+`AssumeRole` with that session name. The bucket still held the one approved
+rule, and `agentgate audit verify` reported `chain OK: 47 events`.
+
 ## Notes recorded per the spec's open decisions
 
 - D5.1 -> (a) tools/call blocks until approval resolves.

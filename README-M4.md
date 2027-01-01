@@ -70,8 +70,57 @@ go run ./cmd/agentgate audit verify
 
 In CloudTrail, find the `AssumeRole` event for role `awsgw-readonly`: the
 **session name is the invocation's correlation_id** from the audit log —
-that's the cross-system join the design promises (design §10.1). Screenshot
-it and drop it here.
+that's the cross-system join the design promises (design §10.1).
+
+## 4. Recorded run, 1 January 2027
+
+One run against a real AWS account in eu-west-1. Claude Code was the agent,
+connected over HTTP with a token and no AWS credentials. The gateway ran as
+its own process with the operator's sign-in. `awsgw-readonly` was cut down to
+two read actions on one demo bucket.
+
+```text
+User:   Who am I in AWS? Then tell me whether versioning is on for the
+        bucket awsgw-demo-<ACCOUNT>-euw1 in eu-west-1.
+Claude: calls sts.whoami, then s3.get_bucket_info
+awsgw:  {"account":"<ACCOUNT>","arn":"arn:aws:sts::<ACCOUNT>:assumed-role/awsgw-readonly/01MB979M04HEW22KTHM7MTKP9J",…}
+awsgw:  {"bucket":"awsgw-demo-<ACCOUNT>-euw1","region":"eu-west-1","versioning":"Disabled"}
+```
+
+The gateway's audit log for the two calls, from `agentgate audit list`:
+
+```text
+6   18:13:20Z  REQUEST_RECEIVED     claude-code  01MB979M04HEW22KTHM7MTKP9J
+7   18:13:20Z  DECISION             awsgw        01MB979M04HEW22KTHM7MTKP9J   allow
+8   18:13:21Z  CREDENTIAL_ISSUED    awsgw        01MB979M04HEW22KTHM7MTKP9J   awsgw-readonly, ttl 900
+9   18:13:21Z  EXECUTION_STARTED    awsgw        01MB979M04HEW22KTHM7MTKP9J
+10  18:13:21Z  EXECUTION_COMPLETED  awsgw        01MB979M04HEW22KTHM7MTKP9J
+11  18:13:24Z  REQUEST_RECEIVED     claude-code  01MB979R6Y30ZNRM48TBDQK30A
+12  18:13:24Z  DECISION             awsgw        01MB979R6Y30ZNRM48TBDQK30A   allow
+13  18:13:24Z  CREDENTIAL_ISSUED    awsgw        01MB979R6Y30ZNRM48TBDQK30A   awsgw-readonly, ttl 900
+14  18:13:24Z  EXECUTION_STARTED    awsgw        01MB979R6Y30ZNRM48TBDQK30A
+15  18:13:25Z  EXECUTION_COMPLETED  awsgw        01MB979R6Y30ZNRM48TBDQK30A
+```
+
+CloudTrail for the same two calls, from `aws cloudtrail lookup-events`:
+
+```text
+18:13:21Z  sts  AssumeRole  role/awsgw-readonly  durationSeconds=900
+           roleSessionName=01MB979M04HEW22KTHM7MTKP9J
+           policy={"Statement":[{"Action":["sts:GetCallerIdentity"],"Effect":"Allow","Resource":["*"]}],"Version":"2012-10-17"}
+18:13:25Z  sts  AssumeRole  role/awsgw-readonly  durationSeconds=900
+           roleSessionName=01MB979R6Y30ZNRM48TBDQK30A
+           policy={"Statement":[{"Action":["s3:GetBucketLocation","s3:GetBucketVersioning"],"Condition":{"StringEquals":{"aws:RequestedRegion":["eu-west-1"]}},"Effect":"Allow","Resource":["*"]}],"Version":"2012-10-17"}
+```
+
+The session name AWS recorded is the correlation ID in the audit log, so one
+ID finds the call on both sides. Each credential lasted 15 minutes and
+carried a policy for that one tool's actions and nothing else.
+
+The role is the outer bound. `agentgate tools call s3.list_buckets` got a
+credential scoped to `s3:ListAllMyBuckets`, and AWS refused the call because
+the demo role does not grant that action. The caller saw `aws_error` and the
+audit log recorded `EXECUTION_FAILED`.
 
 ## Notes recorded per the spec's open decisions
 

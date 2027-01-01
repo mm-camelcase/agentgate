@@ -69,11 +69,17 @@ agentgate serve --http --config /path/to/awsgw.yaml
     "awsgw": {
       "type": "http",
       "url": "http://127.0.0.1:8787",
-      "headers": { "Authorization": "Bearer ${AGENTGATE_TOKEN}" }
+      "headers": { "Authorization": "Bearer ${AGENTGATE_TOKEN}" },
+      "timeout": 960000
     }
   }
 }
 ```
+
+`timeout` is in milliseconds. A call that needs approval waits for a person,
+and Claude Code gives an HTTP server 60 seconds per request unless `timeout`
+says otherwise. Set it above `approval_ttl_seconds`: 960000 covers the
+default 15 minutes.
 
 ## Run it in a container
 
