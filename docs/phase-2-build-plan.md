@@ -92,6 +92,19 @@ changes were reviewed in Q3"; the answer is one command and a verifier.*
 
 ---
 
+## Carried over from Phase 1: Postgres store + AWS deploy
+
+Unnumbered, and not tied to a place in the M7–M12 order: schedule it when a
+deployment needs it. Postgres behind the existing `Store` interface, a
+Compose stack with gateway + postgres, and Terraform for one small EC2
+instance running it. It left M6 on 1 January 2027, when M6 closed at the
+HTTP transport and the gateway container. The starting text for its spec,
+with the two parity acceptance tests, is at the end of
+`specs/M6-compose-deploy.md`. *Demo: the same Claude Code config pointed at
+the remote URL, with the audit chain in Postgres.*
+
+---
+
 ## Phase 3 / Phase 4 (direction only — do not spec yet)
 
 - **Phase 3 — provider breadth:** Azure adapter as the second provider

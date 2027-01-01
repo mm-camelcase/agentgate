@@ -1,7 +1,8 @@
 package accept_test
 
 // Acceptance tests for the HTTP transport of M6 (specs/M6-compose-deploy.md,
-// tests 3 to 5). Test 6 is the M2 and M3 suites, which run unchanged.
+// tests 3 to 5 and 7 to 12). Test 6 is the M2 and M3 suites, which run
+// unchanged.
 
 import (
 	"bytes"
