@@ -62,6 +62,25 @@ approval, the gateway sends a form with `action: approve|deny` and `reason`.
 The presentation is rendered from the frozen canonical approval row and its
 `presented_digest` is recorded on `APPROVAL_RESOLVED`.
 
+The prompt names the tool on its first line, then the target, then each
+argument on a line of its own, so the approver reads the whole change:
+
+```text
+Approval requested: s3.put_lifecycle_rule v1
+target: prod / <ACCOUNT> / eu-west-1
+args:
+  account: "<ACCOUNT>"
+  bucket: "awsgw-demo-<ACCOUNT>-euw1"
+  expiration_days: 7
+  prefix: "tmp/"
+  region: "eu-west-1"
+  rule_id: "expire-tmp"
+expires_at: 2027-01-01T18:40:47.560857832Z
+```
+
+Argument values are printed as JSON in printable ASCII. A value chosen by the
+agent cannot add a line to the prompt or hide what it says.
+
 Expected transcript:
 
 ```text

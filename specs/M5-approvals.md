@@ -39,6 +39,13 @@ approval record, its transitions, and the Store method signatures.
   `{action: approve|deny, reason: string}`. `presented_digest` = sha256 of
   the canonical JSON of exactly that rendered content. The user's response
   resolves the approval with resolved_by = config `user_id`.
+  **Amended 1 January 2027, owner decision:** the elicitation message shows
+  that content as labelled lines: the tool and version on the first line,
+  then the target, then one line per argument in key order, then
+  `expires_at`. Argument values are printed as JSON escaped to printable
+  ASCII, so a value cannot add a line of its own or hide text.
+  `presented_digest` is unchanged: it is the digest of the content, not of
+  its layout.
   **Per CLAUDE.md: read the MCP go-sdk source in the module cache for the
   real elicitation API before writing any of this; if the SDK's shape
   differs from the above, the SDK wins and this spec's *content list* still
@@ -125,7 +132,8 @@ reaper, web console, HTTP transport (M6).
 7. **In-band elicitation round trip**: client fake answers approve =>
    completes; presented_digest recorded and recomputable from the frozen
    args; a *different* args payload sent by the agent mid-park does not
-   change what was presented (frozen row wins).
+   change what was presented (frozen row wins). The message names the tool
+   on its first line and carries each frozen argument on a line of its own.
 8. **Readonly path untouched**: read_only allow does not create approval rows.
 9. **Same-transaction property**: force AppendAudit failure during
    CreateApproval (fault-injecting store wrapper) => no approval row exists.

@@ -5,8 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"sort"
 	"strings"
 	"time"
+	"unicode/utf16"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -78,11 +80,91 @@ func approvalPresentation(approval core.Approval) (map[string]any, string, strin
 	if err != nil {
 		return nil, "", "", fmt.Errorf("digest approval presentation: %w", err)
 	}
-	canonical, err := audit.CanonicalJSON(presentation)
+	message, err := approvalMessage(approval)
 	if err != nil {
 		return nil, "", "", fmt.Errorf("render approval presentation: %w", err)
 	}
-	return presentation, presentedDigest, "Approval requested:\n" + string(canonical), nil
+	return presentation, presentedDigest, message, nil
+}
+
+// approvalMessage renders the presentation as labelled lines, one per field
+// and one per argument. A client that clips long lines then still shows the
+// whole change. It shows every value the digest covers and nothing else, all
+// of it from the frozen approval row.
+//
+// Argument values are printed as JSON escaped to ASCII. A value can therefore
+// not start a line of its own, and cannot hide or reorder text with control
+// characters or look-alike letters.
+func approvalMessage(approval core.Approval) (string, error) {
+	canonical, err := audit.CanonicalJSONRaw(approval.ArgsCanonical)
+	if err != nil {
+		return "", fmt.Errorf("canonical frozen args: %w", err)
+	}
+	var args map[string]json.RawMessage
+	if err := json.Unmarshal(canonical, &args); err != nil {
+		return "", fmt.Errorf("decode frozen args: %w", err)
+	}
+	keys := make([]string, 0, len(args))
+	for key := range args {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+
+	var b strings.Builder
+	fmt.Fprintf(&b, "Approval requested: %s v%d\n", plainOrQuoted(approval.Tool), approval.ToolVersion)
+	fmt.Fprintf(&b, "target: %s / %s / %s\n",
+		plainOrQuoted(approval.Target.Env), plainOrQuoted(approval.Target.Account), plainOrQuoted(approval.Target.Region))
+	if len(keys) == 0 {
+		b.WriteString("args: none\n")
+	} else {
+		b.WriteString("args:\n")
+		for _, key := range keys {
+			fmt.Fprintf(&b, "  %s: %s\n", plainOrQuoted(key), asciiJSON(args[key]))
+		}
+	}
+	fmt.Fprintf(&b, "expires_at: %s", approval.ExpiresAt.UTC().Format(time.RFC3339Nano))
+	return b.String(), nil
+}
+
+// plainOrQuoted returns a label as it is when it is made of letters, digits
+// and ".", "_", "-" or ":" only, and as an ASCII JSON string otherwise.
+func plainOrQuoted(label string) string {
+	plain := label != ""
+	for _, r := range label {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9':
+		case r == '.', r == '_', r == '-', r == ':':
+		default:
+			plain = false
+		}
+	}
+	if plain {
+		return label
+	}
+	quoted, err := json.Marshal(label)
+	if err != nil {
+		return `""`
+	}
+	return asciiJSON(quoted)
+}
+
+// asciiJSON rewrites compact JSON so that it holds printable ASCII only.
+// Every other character becomes a \u escape, which JSON reads back as the
+// same character.
+func asciiJSON(raw []byte) string {
+	var b strings.Builder
+	for _, r := range string(raw) {
+		switch {
+		case r >= 0x20 && r < 0x7f:
+			b.WriteRune(r)
+		case r > 0xffff:
+			high, low := utf16.EncodeRune(r)
+			fmt.Fprintf(&b, `\u%04x\u%04x`, high, low)
+		default:
+			fmt.Fprintf(&b, `\u%04x`, r)
+		}
+	}
+	return b.String()
 }
 
 func approvalResponseSchema() map[string]any {
