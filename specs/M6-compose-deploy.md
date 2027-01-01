@@ -1,93 +1,92 @@
-# Spec M6 — Compose Mode + Cheap AWS Deploy
+# Spec M6 — MCP over HTTP + gateway container
+
+> **Amended 1 January 2027, owner decision.** M6 is the HTTP transport, the
+> token per agent and the gateway container. The Postgres store and the AWS
+> deploy that this spec first carried are a milestone of their own: "Postgres
+> store + AWS deploy" in `specs/README.md`. Their text is kept under
+> "Moved to a later milestone" at the end of this file, as the starting point
+> for that milestone's spec. Acceptance test numbers are unchanged, so
+> references to tests 3 to 6 still hold.
 
 ## Goal
-Same binary, remote shape: Postgres behind the existing `Store` interface,
-MCP over streamable HTTP with per-agent bearer tokens, a Docker Compose file
-(gateway + postgres), and Terraform for a single t4g.small EC2 running
-compose. A Claude Code config pointed at the remote URL behaves identically
-to local stdio. Nothing in policy/broker/approval/audit changes.
+Same binary, remote shape: MCP over streamable HTTP with per-agent bearer
+tokens, and a container image the gateway runs in. The agent connects to a
+gateway it did not start and holds only its own token, so the gateway can run
+as another user or on another host, with AWS credentials the agent never has.
+A Claude Code config pointed at the gateway's URL lists and calls the same
+tools as local stdio. Nothing in policy/broker/audit changes. Demo:
+`deploy/demo/demo.sh` runs the gateway, a stand-in agent and a stand-in AWS in
+separate containers; the agent asks for a restart, a person approves or
+denies it, and only the approved call changes anything.
 
 ## In scope
 
 - **Config additions** (strict):
-  - `storage: sqlite | postgres` (default sqlite), `postgres_dsn` (required
-    iff postgres; read from env expansion `${AWSGW_PG_DSN}` — the YAML value
-    may reference env vars, nothing else in the config gains expansion).
-  - `listen: {addr: ":8080"}` — presence of `listen` + `serve --http` enables
-    the HTTP transport. stdio remains the default and is unchanged.
-  - `agents:` list replacing the single `agent_id`:
-    `[{id, user_id, token_sha256}]`. Tokens are NEVER stored in config —
-    only their sha256 hex. Keep top-level `agent_id`/`user_id` working for
-    stdio mode (maps to an implicit single agent).
-- **`internal/store/postgres`**: implements `Store` + the approval methods +
-  `Verify`/`AuditEvents`, driver `jackc/pgx/v5` via `database/sql` stdlib
-  mode (pure Go, no cgo). Same migration files with a dialect shim ONLY for
-  types (TEXT/BIGINT map cleanly; keep SQL ANSI so shim stays trivial); do
-  not fork migration content.
-  - Append serialisation: `SELECT pg_advisory_xact_lock(hashtext('audit_chain'))`
-    at the top of the append transaction, then read head, compute seq/hashes
-    exactly as sqlite does. Two concurrent appends must serialise (same
-    acceptance property as M1 test 5).
+  - `listen: {addr: "host:port"}` — presence of `listen` + `serve --http`
+    enables the HTTP transport. stdio remains the default and is unchanged.
+  - `agents:` list: `[{id, user_id, token_sha256}]`. Tokens are NEVER stored
+    in config — only their sha256 hex. Top-level `agent_id`/`user_id` keep
+    working for the stdio and CLI modes (an implicit single agent).
+    `serve --http` with no agents refuses to start.
+  - `session_idle_timeout` (default 30m, 0 = never), per D6.3.
 - **`internal/mcp` HTTP transport**: use the go-sdk's streamable HTTP server
   handler — as with elicitation, READ THE SDK SOURCE in the module cache and
   use its real handler/session types; do not hand-roll SSE.
   - Auth middleware in front of the handler: `Authorization: Bearer <token>`;
     constant-time compare of sha256(token) against the `agents` list; miss =>
-    401 with no body detail, audited SESSION_REJECTED (add this event type to
-    schemas/audit-event.md enum as part of this milestone) with actor_kind
-    agent, actor_id "unknown", payload `{remote_addr}` — never the presented
-    token.
+    401 with no body detail, audited SESSION_REJECTED (in the
+    schemas/audit-event.md enum since this milestone) with actor_kind agent,
+    actor_id "unknown", payload `{remote_addr}` — never the presented token.
   - Authenticated agent identity (id + user_id) replaces the config-global
     identity in SESSION_OPENED and PolicyInput. One HTTP MCP session == one
     gateway session, as with stdio.
+  - A session belongs to the agent that opened it: another agent's token on
+    that session => 403, no token => 401, and neither reaches the pipeline.
+  - **Approvals over HTTP are always `out_of_band`.** The agent owns the MCP
+    client, so a prompt sent to that client is a question the agent could
+    answer. The gateway never elicits over HTTP, even where policy allows
+    `in_band`. The DECISION event keeps what the policy said;
+    APPROVAL_PENDING records the channel used.
 - **Packaging**:
   - `Dockerfile`: multi-stage, `CGO_ENABLED=0`, distroless/static final
-    image, runs `agentgate serve --http --config /etc/awsgw/awsgw.yaml`.
-  - `deploy/compose/docker-compose.yml`: gateway + `postgres:16-alpine`,
-    healthchecks, volumes for pg data, env file for DSN + tokens; gateway
-    depends_on postgres healthy.
-  - `deploy/terraform-ec2/`: one t4g.small, Amazon Linux 2023, user-data
-    installs docker+compose and launches the stack; security group exposes
-    ONLY 22 (optional, keyed) and the gateway port; instance profile carries
-    the assume-role permissions the broker needs (the gateway's AWS identity
-    comes from the instance role in this mode — document that
-    `readonly_role_arn`/`mutate_role_arn` trust policies must trust the
-    instance role). Keep it ~200 lines; no ALB, no ASG.
-- **Docs**: README-M6.md — compose quickstart, EC2 deploy walkthrough,
-  Claude Code `.mcp.json` for a remote URL with the bearer token, and a
-  security note on TLS (see D6.1).
+    image with no shell, runs as a non-root uid, policies and tool catalogue
+    owned by root inside the image; command
+    `agentgate serve --http --config /etc/awsgw/awsgw.yaml`.
+  - `deploy/compose/docker-compose.yml`: the gateway alone, config mounted
+    read-only, audit store in a volume, read-only root filesystem, no Linux
+    capabilities, port published on loopback only.
+    `deploy/compose/check.sh` builds it, starts it with a throwaway token and
+    checks that separation.
+  - `deploy/demo/`: the demo named in the Goal, with `demo.sh --check` to
+    run it unattended (one deny, one approve).
+- **Docs**: README-M6.md — what the HTTP mode is for, tokens, config,
+  Claude Code `.mcp.json` for a URL with the bearer token, running the
+  container, and the note on TLS (see D6.1).
 
 ## Out of scope
-Multi-tenancy, IdP/SSO, token issuance/rotation UX (tokens are generated by
-the operator: `openssl rand -hex 32`), horizontal scaling, k8s manifests,
-Fargate variant (leave a stub README in deploy/ pointing at the plan),
-SIEM export.
+Postgres and the AWS deploy (see the end of this file), multi-tenancy,
+IdP/SSO, token issuance/rotation UX (tokens are generated by the operator:
+`openssl rand -hex 32`), horizontal scaling, k8s manifests, SIEM export.
 
 ## Open decisions
 
 - **D6.1 — TLS termination.** Options: (a) Caddy sidecar in compose with
   Let's Encrypt (needs a DNS name); (b) plain HTTP + SSH tunnel/Tailscale,
-  documented loudly; (c) self-signed + client config. *Recommendation:
-  (a) when the operator has a domain; ship compose with the Caddy service
-  present but commented. Default if unresolved: (b) with README warning that
-  bearer tokens must not cross the open internet unencrypted.*
-- **D6.2 — Postgres audit verify at scale.** `audit verify` streams all rows;
-  fine at Phase-1 volumes. Option: checkpointing (design §10) — out of scope,
-  but leave `--from-seq` as the workaround. *Default: document, don't build.*
+  documented loudly; (c) self-signed + client config. *Taken: (b), the
+  default, with the README warning that bearer tokens must not cross a
+  network unencrypted.*
 - **D6.3 — Session lifetime over HTTP.** The SDK's streamable HTTP session
-  semantics decide when SESSION_CLOSED fires (disconnect vs idle timeout).
-  *Default: mirror whatever the SDK exposes; add config
-  `session_idle_timeout` only if the SDK has a hook for it.*
+  semantics decide when SESSION_CLOSED fires. *Taken: the SDK ends a session
+  when the client deletes it, when it has been idle for
+  `session_idle_timeout`, or when the gateway stops; each writes
+  SESSION_CLOSED once. A call waiting for an approval does not count as
+  idle.*
+
+(D6.2 belongs to the moved work.)
 
 ## Acceptance tests (internal/accept/m6_test.go)
-Postgres tests run against a real Postgres when `AWSGW_TEST_PG_DSN` is set
-and are SKIPPED (t.Skip, loudly) otherwise — CI/compose provides it; unit
-`make check` must still pass without Docker. No AWS, fakes as in M4/M5.
-1. **Store parity**: run the M1 acceptance battery (append/read-back, chain
-   verify, tamper via raw SQL, 50×20 concurrent appends dense seq) against
-   postgres through the shared harness.
-2. **Approval parity**: M5 tests 1/3/5/9 re-run against postgres (share the
-   harness via a store-factory function — do not copy test bodies).
+No AWS, fakes as in M4/M5. `make check` passes without Docker. Numbers 1 and
+2 belong to the moved work.
 3. **HTTP auth**: in-process HTTP server; correct token => initialize
    succeeds, SESSION_OPENED actor is the token's agent id; wrong token =>
    401 + SESSION_REJECTED audited; missing header => same.
@@ -99,10 +98,81 @@ and are SKIPPED (t.Skip, loudly) otherwise — CI/compose provides it; unit
    (i.e. grep the raw token string => zero hits).
 6. **stdio regression**: M2/M3 suites unchanged and green (config
    back-compat for `agent_id`).
+7. **Session belongs to one agent**: a second agent's token on an open
+   session => 403; no token => 401; no REQUEST_RECEIVED is written for
+   either.
+8. **Session audited without `notifications/initialized`**: a client that
+   initializes and calls a tool without sending the notification => the
+   session's events are SESSION_OPENED then REQUEST_RECEIVED.
+9. **Agent never receives credentials**: across a call that works, one that
+   fails its schema and one that fails in the broker, nothing sent to the
+   HTTP agent, headers included, contains a fake credential string or a role
+   name.
+10. **Agent cannot approve its own request**: a client that would accept any
+    elicitation calls a mutating tool in a prod account => zero prompts, zero
+    executions, one pending approval with channel `out_of_band`; after a
+    person resolves it as approved, the call runs once.
+11. **Session close**: a session the client closes and one left open at
+    shutdown each get exactly one SESSION_CLOSED with the right agent; a
+    client arriving during shutdown gets no session.
+12. **No agents fails closed**: building the HTTP server with an empty
+    `agents` list is an error.
 
 ## Definition of done
-`make check` green without Docker; `docker compose up` + the parity tests
-green against the composed Postgres; Terraform `plan` clean and `apply`
-demonstrated once on a real account (screenshot/transcript in README-M6);
-Claude Code driving the remote gateway with the same transcript as M2's
-demo; teardown documented (`terraform destroy`).
+`make check` green without Docker; on a machine with Docker,
+`deploy/compose/check.sh` and `deploy/demo/demo.sh --check` pass;
+README-M6.md matches the code.
+
+---
+
+## Moved to a later milestone: Postgres store + AWS deploy
+
+Not part of M6. This is the text M6 first carried for that work, kept as the
+starting point for its own spec (see "Authoring a new spec" in
+`specs/README.md`). Nothing here is in scope until that spec exists.
+
+- **Goal**: Postgres behind the existing `Store` interface, a Compose file
+  with gateway + postgres, and Terraform for a single t4g.small EC2 running
+  compose. Demo: the same Claude Code config pointed at the remote URL.
+- **Config**: `storage: sqlite | postgres` (default sqlite), `postgres_dsn`
+  (required iff postgres; read from env expansion `${AWSGW_PG_DSN}` — the
+  YAML value may reference env vars, nothing else in the config gains
+  expansion).
+- **`internal/store/postgres`**: implements `Store` + the approval methods +
+  `Verify`/`AuditEvents`, driver `jackc/pgx/v5` via `database/sql` stdlib
+  mode (pure Go, no cgo). Same migration files with a dialect shim ONLY for
+  types (TEXT/BIGINT map cleanly; keep SQL ANSI so shim stays trivial); do
+  not fork migration content.
+  - Append serialisation: `SELECT pg_advisory_xact_lock(hashtext('audit_chain'))`
+    at the top of the append transaction, then read head, compute seq/hashes
+    exactly as sqlite does. Two concurrent appends must serialise (same
+    acceptance property as M1 test 5).
+- **Packaging**:
+  - Compose: add `postgres:16-alpine`, healthchecks, volumes for pg data, env
+    file for DSN + tokens; gateway depends_on postgres healthy. (The M6
+    gateway image has no shell, so a gateway healthcheck needs a design that
+    writes no audit event per probe.)
+  - `deploy/terraform-ec2/`: one t4g.small, Amazon Linux 2023, user-data
+    installs docker+compose and launches the stack; security group exposes
+    ONLY 22 (optional, keyed) and the gateway port; instance profile carries
+    the assume-role permissions the broker needs (the gateway's AWS identity
+    comes from the instance role in this mode — document that
+    `readonly_role_arn`/`mutate_role_arn` trust policies must trust the
+    instance role). Keep it ~200 lines; no ALB, no ASG. Fargate variant: a
+    stub README in deploy/ pointing at the plan.
+- **D6.2 — Postgres audit verify at scale.** `audit verify` streams all rows;
+  fine at Phase-1 volumes. Option: checkpointing (design §10) — out of scope,
+  but leave `--from-seq` as the workaround. *Default: document, don't build.*
+- **Acceptance tests.** Postgres tests run against a real Postgres when
+  `AWSGW_TEST_PG_DSN` is set and are SKIPPED (t.Skip, loudly) otherwise —
+  CI/compose provides it; unit `make check` must still pass without Docker.
+  1. **Store parity**: run the M1 acceptance battery (append/read-back, chain
+     verify, tamper via raw SQL, 50×20 concurrent appends dense seq) against
+     postgres through the shared harness.
+  2. **Approval parity**: M5 tests 1/3/5/9 re-run against postgres (share the
+     harness via a store-factory function — do not copy test bodies).
+- **Definition of done**: `docker compose up` + the parity tests green
+  against the composed Postgres; Terraform `plan` clean and `apply`
+  demonstrated once on a real account (transcript in the milestone README);
+  Claude Code driving the remote gateway with the same transcript as M2's
+  demo; teardown documented (`terraform destroy`).

@@ -14,12 +14,15 @@ in `schemas/`, **the schema wins** — stop and reconcile before coding.
 | M3 — Policy engine (embedded OPA) | `M3-policy-engine.md` | ✅ implemented |
 | M4 — Broker + real read-only execution | `M4-broker-execution.md` | ✅ implemented (real-AWS demo pending — see README-M4.md) |
 | M5 — Approvals + first mutating tools | `M5-approvals.md` | ✅ implemented (manual demos pending — see README-M5.md) |
-| M6 — Compose mode + AWS deploy | `M6-compose-deploy.md` | ⬜ next. In progress: MCP over HTTP with a token per agent is implemented (acceptance tests 3 to 6), and so are the Dockerfile, a Compose file for the gateway alone and a demo in `deploy/demo`. Not built: Postgres, Compose healthchecks, Terraform |
+| M6 — MCP over HTTP + gateway container | `M6-compose-deploy.md` | ✅ implemented |
 | M7–M12 — Phase 2 (identity, policy CM, approvals v2, catalogue depth, hardening, evidence) | not specced — see `docs/phase-2-build-plan.md` | 🔮 |
+| Postgres store + AWS deploy (moved out of M6 on 1 January 2027) | not specced — starting text at the end of `M6-compose-deploy.md` | 🔮 |
 
 Update this table when a milestone lands. "The current milestone" in
-AGENTS.md means the first ⬜ row. 🔮 rows have no spec yet: before starting
-one, WRITE ITS SPEC FIRST (see "Authoring a new spec" below) — never
+AGENTS.md means the first ⬜ row. When no row is ⬜, as now, no milestone is
+in scope: Phase 1 (M1–M6) is complete, and the next piece of work starts
+with its spec. 🔮 rows have no spec yet: before starting one, WRITE ITS SPEC
+FIRST (see "Authoring a new spec" below), then mark its row ⬜ — never
 implement straight from a build plan.
 
 ## Rules for implementing a milestone (recap + specifics)

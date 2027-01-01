@@ -87,6 +87,8 @@ Pending queue with frozen, content-hashed args and 15-min TTL→deny. Two approv
 **M6 — Compose mode + cheap AWS deploy (week 5).**
 Postgres driver, HTTP transport with bearer-token session auth, docker-compose.yml, Terraform for a single **t4g.small EC2** running compose (cheapest credible option, ~€12/mo; the ECS Fargate variant is ~€25–35/mo and less to maintain — ship EC2 first, keep the Fargate module in the repo for the enterprise story). *Demo: same Claude Code config pointed at the remote URL.*
 
+> As built (1 January 2027): M6 is the HTTP transport with a token per agent, the gateway container and the demo in `deploy/demo`. The Postgres driver and the Terraform deploy are a later milestone of their own. See `specs/M6-compose-deploy.md` and the table in `specs/README.md`.
+
 ---
 
 ## 5. The approval UX (answering the Claude Code / Codex question)
