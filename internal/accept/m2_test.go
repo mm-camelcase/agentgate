@@ -163,8 +163,8 @@ func TestM2DenyPath(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CallTool() error = %v", err)
 	}
-	if !result.IsError || !strings.Contains(callText(result), "not_permitted") {
-		t.Fatalf("CallTool() = IsError %v text %q, want not_permitted", result.IsError, callText(result))
+	if !result.IsError || callText(result) != stoppedBeforeRun("not_permitted") {
+		t.Fatalf("CallTool() = IsError %v text %q, want not_permitted and the not-executed note", result.IsError, callText(result))
 	}
 
 	events := eventsForTool(t, h.store, "s3.list_buckets", "DECISION")
@@ -462,6 +462,12 @@ func callText(result *sdkmcp.CallToolResult) string {
 		return fmt.Sprintf("%#v", result.Content[0])
 	}
 	return text.Text
+}
+
+// stoppedBeforeRun is the error an agent sees when the gateway stops a request
+// before the tool runs: the class, then a fixed line saying nothing ran.
+func stoppedBeforeRun(class string) string {
+	return class + "\nnot_executed: the gateway stopped this request before the tool ran"
 }
 
 func eventsForTool(t *testing.T, store *sqlite.Store, tool string, markerEvent string) []core.AuditEvent {

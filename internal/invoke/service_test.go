@@ -139,3 +139,20 @@ func TestServiceInvokeAllowAuditsAndExecutes(t *testing.T) {
 		}
 	}
 }
+
+func TestErrorTextSaysWhenTheToolDidNotRun(t *testing.T) {
+	t.Parallel()
+
+	stopped := notExecuted("broker_error")
+	want := "broker_error\nnot_executed: the gateway stopped this request before the tool ran"
+	if got := stopped.ErrorText(); got != want {
+		t.Fatalf("ErrorText() = %q, want %q", got, want)
+	}
+
+	// Once the tool has started the call may have taken effect, so the
+	// gateway does not claim that nothing ran.
+	failed := executionFailed("aws_error")
+	if got := failed.ErrorText(); got != "aws_error" {
+		t.Fatalf("ErrorText() = %q, want the class alone", got)
+	}
+}
