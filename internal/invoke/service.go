@@ -190,12 +190,7 @@ func (s *Service) Invoke(ctx context.Context, req InvokeRequest) (Result, error)
 		if err != nil {
 			return errorResult("approval_error"), nil
 		}
-		if req.OnApproval != nil {
-			if err := req.OnApproval(ctx, parked); err != nil && !IsApprovalFallback(err) {
-				return errorResult("approval_error"), nil
-			}
-		}
-		resolved, err := s.approvals.Await(ctx, parked.ApprovalID)
+		resolved, err := s.awaitApproval(ctx, req, parked)
 		if err != nil {
 			return errorResult("approval_error"), nil
 		}
@@ -217,6 +212,51 @@ func (s *Service) Invoke(ctx context.Context, req InvokeRequest) (Result, error)
 	default:
 		return errorResult(decision.ReasonClass), nil
 	}
+}
+
+// awaitApproval waits until the approval is settled. The in-band prompt, when
+// there is one, runs beside the wait and not before it: an unanswered prompt
+// then ends at the approval's deadline, and a decision made from the CLI ends
+// the call while the prompt is still open. The prompt is withdrawn either way.
+func (s *Service) awaitApproval(ctx context.Context, req InvokeRequest, parked core.Approval) (core.Approval, error) {
+	if req.OnApproval == nil || parked.Channel != core.ApprovalChannelInBand {
+		return s.approvals.Await(ctx, parked.ApprovalID)
+	}
+
+	promptCtx, withdrawPrompt := context.WithCancel(ctx)
+	defer withdrawPrompt()
+	waitCtx, stopWait := context.WithCancel(ctx)
+	defer stopWait()
+
+	prompted := make(chan error, 1)
+	go func() {
+		err := req.OnApproval(promptCtx, parked)
+		prompted <- err
+		// A client that cannot show the prompt leaves the wait undisturbed.
+		// Otherwise the prompt has an answer, or failed: stop the wait to act
+		// on it now and not at the next poll.
+		if !IsApprovalFallback(err) {
+			stopWait()
+		}
+	}()
+
+	resolved, waitErr := s.approvals.Await(waitCtx, parked.ApprovalID)
+	withdrawPrompt()
+	promptErr := <-prompted
+	if waitErr == nil {
+		return resolved, nil
+	}
+	if ctx.Err() != nil {
+		return core.Approval{}, waitErr
+	}
+	if promptErr != nil {
+		if IsApprovalFallback(promptErr) {
+			return core.Approval{}, waitErr
+		}
+		return core.Approval{}, promptErr
+	}
+	// The prompt was answered and its answer is in the store.
+	return s.approvals.Await(ctx, parked.ApprovalID)
 }
 
 func (s *Service) executeInvocation(ctx context.Context, start time.Time, inv core.Invocation, decision core.Decision) (Result, error) {

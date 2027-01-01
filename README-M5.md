@@ -58,9 +58,25 @@ mutate role, and the audit chain verifies.
 ## 3. In-band elicitation demo
 
 Use a client that advertises MCP elicitation support. For an `in_band`
-approval, the gateway sends a form with `action: approve|deny` and `reason`.
+approval, the gateway sends a prompt with an optional `reason` field. Accept
+approves the call. Decline, or closing the prompt, refuses it.
+A prompt nobody answers ends at the approval's expiry: the agent is told
+`approval_expired` and the gateway withdraws the prompt.
 The presentation is rendered from the frozen canonical approval row and its
 `presented_digest` is recorded on `APPROVAL_RESOLVED`.
+
+The prompt is three lines, so the whole change sits in the part of the
+dialog a client shows first: the tool and its target, the arguments, and the
+expiry.
+
+```text
+Approve s3.put_lifecycle_rule v1 on prod / <ACCOUNT> / eu-west-1?
+args: bucket="awsgw-demo-<ACCOUNT>-euw1" expiration_days=7 prefix="tmp/" rule_id="expire-tmp"
+expires_at: 2027-01-01T18:40:47.560857832Z
+```
+
+Argument values are printed as JSON in printable ASCII. A value chosen by the
+agent cannot add a line to the prompt or hide what it says.
 
 Expected transcript:
 
