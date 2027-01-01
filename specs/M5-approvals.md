@@ -48,6 +48,11 @@ approval record, its transitions, and the Store method signatures.
   JSON escaped to printable ASCII, so a value cannot add a line of its own
   or hide text. `presented_digest` is unchanged: it is the digest of the
   content, not of its layout.
+  **Amended 1 January 2027, owner decision:** the form asks for an optional
+  `reason` only. The client's own accept is the approval, and decline or
+  cancel is a refusal: an `action` field beside them asked the same question
+  twice and the two answers could disagree. An answer that still carries an
+  `action` approves only when it says `approve`.
   **Per CLAUDE.md: read the MCP go-sdk source in the module cache for the
   real elicitation API before writing any of this; if the SDK's shape
   differs from the above, the SDK wins and this spec's *content list* still
@@ -131,7 +136,7 @@ reaper, web console, HTTP transport (M6).
 6. **Out-of-band never elicits**: destructive tool with a client that HAS
    elicitation capability => no elicitation request observed on the client
    fake; resolution only via store; audit channel field = out_of_band.
-7. **In-band elicitation round trip**: client fake answers approve =>
+7. **In-band elicitation round trip**: client fake accepts =>
    completes; presented_digest recorded and recomputable from the frozen
    args; a *different* args payload sent by the agent mid-park does not
    change what was presented (frozen row wins). The message is three lines:

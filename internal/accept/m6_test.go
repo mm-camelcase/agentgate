@@ -216,7 +216,7 @@ func TestM6AgentCannotApproveItsOwnRequest(t *testing.T) {
 	session := h.connectWith(t, tokenOne, &sdkmcp.ClientOptions{
 		ElicitationHandler: func(context.Context, *sdkmcp.ElicitRequest) (*sdkmcp.ElicitResult, error) {
 			asked.Add(1)
-			return &sdkmcp.ElicitResult{Action: "accept", Content: map[string]any{"action": "approve"}}, nil
+			return &sdkmcp.ElicitResult{Action: "accept"}, nil
 		},
 	})
 

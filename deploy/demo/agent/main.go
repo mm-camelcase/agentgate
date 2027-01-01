@@ -42,7 +42,7 @@ func run(ctx context.Context) error {
 	client := mcp.NewClient(&mcp.Implementation{Name: "demo-agent", Version: "v0"}, &mcp.ClientOptions{
 		ElicitationHandler: func(context.Context, *mcp.ElicitRequest) (*mcp.ElicitResult, error) {
 			asked.Add(1)
-			return &mcp.ElicitResult{Action: "accept", Content: map[string]any{"action": "approve"}}, nil
+			return &mcp.ElicitResult{Action: "accept"}, nil
 		},
 	})
 	session, err := client.Connect(ctx, &mcp.StreamableClientTransport{

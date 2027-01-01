@@ -58,7 +58,8 @@ mutate role, and the audit chain verifies.
 ## 3. In-band elicitation demo
 
 Use a client that advertises MCP elicitation support. For an `in_band`
-approval, the gateway sends a form with `action: approve|deny` and `reason`.
+approval, the gateway sends a prompt with an optional `reason` field. Accept
+approves the call. Decline, or closing the prompt, refuses it.
 The presentation is rendered from the frozen canonical approval row and its
 `presented_digest` is recorded on `APPROVAL_RESOLVED`.
 

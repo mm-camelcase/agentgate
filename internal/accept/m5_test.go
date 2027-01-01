@@ -450,7 +450,7 @@ func TestM5OutOfBandNeverElicits(t *testing.T) {
 	h := newM5Harness(t, m5Options{clientOptions: &sdkmcp.ClientOptions{
 		ElicitationHandler: func(context.Context, *sdkmcp.ElicitRequest) (*sdkmcp.ElicitResult, error) {
 			elicited.Add(1)
-			return &sdkmcp.ElicitResult{Action: "accept", Content: map[string]any{"action": "approve"}}, nil
+			return &sdkmcp.ElicitResult{Action: "accept"}, nil
 		},
 	}})
 	ch := h.callAsync("cloudformation.update_stack", map[string]any{
@@ -485,7 +485,7 @@ func TestM5InBandElicitationRoundTrip(t *testing.T) {
 			messageSeen.Store(req.Params.Message)
 			return &sdkmcp.ElicitResult{
 				Action:  "accept",
-				Content: map[string]any{"action": "approve", "reason": "looks safe"},
+				Content: map[string]any{"reason": "looks safe"},
 			}, nil
 		},
 	}})

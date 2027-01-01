@@ -31,35 +31,35 @@ func (g *Server) tryElicitApproval(ctx context.Context, session *sdk.ServerSessi
 		return err
 	}
 
-	if result.Action != "accept" {
-		_, err := g.approvals.Resolve(ctx, approval.ApprovalID, core.ApprovalStatusDenied, result.Action, presentedDigest)
-		if errors.Is(err, core.ErrApprovalConflict) {
-			return nil
-		}
-		return err
+	status, reason := elicitOutcome(result)
+	_, err = g.approvals.Resolve(ctx, approval.ApprovalID, status, reason, presentedDigest)
+	if errors.Is(err, core.ErrApprovalConflict) {
+		return nil
 	}
+	return err
+}
 
-	action, _ := result.Content["action"].(string)
+// elicitOutcome reads the approver's answer. Accept approves and anything
+// else refuses, with the optional reason from the form.
+//
+// The form once carried an `action` field as well. An answer that still sends
+// one is honoured only when it says "approve": a client or hook written for
+// the old form must not turn its "deny" into an approval by pressing Accept.
+func elicitOutcome(result *sdk.ElicitResult) (core.ApprovalStatus, string) {
+	if result == nil {
+		return core.ApprovalStatusDenied, "no answer"
+	}
+	if result.Action != "accept" {
+		return core.ApprovalStatusDenied, result.Action
+	}
 	reason, _ := result.Content["reason"].(string)
-	switch action {
-	case "approve":
-		_, err := g.approvals.Resolve(ctx, approval.ApprovalID, core.ApprovalStatusApproved, reason, presentedDigest)
-		if errors.Is(err, core.ErrApprovalConflict) {
-			return nil
-		}
-		return err
-	case "deny":
+	if action, present := result.Content["action"]; present && action != "approve" {
 		if strings.TrimSpace(reason) == "" {
 			reason = "denied in-band"
 		}
-		_, err := g.approvals.Resolve(ctx, approval.ApprovalID, core.ApprovalStatusDenied, reason, presentedDigest)
-		if errors.Is(err, core.ErrApprovalConflict) {
-			return nil
-		}
-		return err
-	default:
-		return fmt.Errorf("unsupported approval action %q", action)
+		return core.ApprovalStatusDenied, reason
 	}
+	return core.ApprovalStatusApproved, reason
 }
 
 func approvalPresentation(approval core.Approval) (map[string]any, string, string, error) {
@@ -177,20 +177,17 @@ func asciiJSON(raw []byte) string {
 	return b.String()
 }
 
+// approvalResponseSchema is the form under the prompt: an optional reason.
+// The client's own Accept and Decline are the decision.
 func approvalResponseSchema() map[string]any {
 	return map[string]any{
 		"type": "object",
 		"properties": map[string]any{
-			"action": map[string]any{
-				"type": "string",
-				"enum": []string{"approve", "deny"},
-			},
 			"reason": map[string]any{
 				"type":      "string",
 				"maxLength": 1000,
 			},
 		},
-		"required": []string{"action"},
 	}
 }
 

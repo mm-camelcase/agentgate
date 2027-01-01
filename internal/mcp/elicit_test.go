@@ -6,6 +6,8 @@ import (
 	"testing"
 	"time"
 
+	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
+
 	"github.com/mm-camelcase/agentgate/internal/audit"
 	"github.com/mm-camelcase/agentgate/internal/core"
 )
@@ -168,5 +170,52 @@ func TestApprovalPresentedDigestComesFromTheFrozenRow(t *testing.T) {
 	}
 	if changed == digest {
 		t.Fatalf("presented digest did not change with the arguments")
+	}
+}
+
+// Accept approves and everything else refuses. An answer in the shape of the
+// old form, which had an action field, approves only when that field says so.
+func TestElicitOutcome(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name       string
+		result     *sdk.ElicitResult
+		wantStatus core.ApprovalStatus
+		wantReason string
+	}{
+		{"accept with no reason", &sdk.ElicitResult{Action: "accept"}, core.ApprovalStatusApproved, ""},
+		{"accept with a reason", &sdk.ElicitResult{Action: "accept", Content: map[string]any{"reason": "looks safe"}}, core.ApprovalStatusApproved, "looks safe"},
+		{"decline", &sdk.ElicitResult{Action: "decline"}, core.ApprovalStatusDenied, "decline"},
+		{"cancel", &sdk.ElicitResult{Action: "cancel"}, core.ApprovalStatusDenied, "cancel"},
+		{"unknown action from the client", &sdk.ElicitResult{Action: "maybe"}, core.ApprovalStatusDenied, "maybe"},
+		{"no answer", nil, core.ApprovalStatusDenied, "no answer"},
+		{"old form, approve", &sdk.ElicitResult{Action: "accept", Content: map[string]any{"action": "approve", "reason": "ok"}}, core.ApprovalStatusApproved, "ok"},
+		{"old form, deny with a reason", &sdk.ElicitResult{Action: "accept", Content: map[string]any{"action": "deny", "reason": "not today"}}, core.ApprovalStatusDenied, "not today"},
+		{"old form, deny with no reason", &sdk.ElicitResult{Action: "accept", Content: map[string]any{"action": "deny"}}, core.ApprovalStatusDenied, "denied in-band"},
+		{"old form, action is not a string", &sdk.ElicitResult{Action: "accept", Content: map[string]any{"action": 1}}, core.ApprovalStatusDenied, "denied in-band"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			status, reason := elicitOutcome(tc.result)
+			if status != tc.wantStatus || reason != tc.wantReason {
+				t.Fatalf("elicitOutcome() = %s, %q; want %s, %q", status, reason, tc.wantStatus, tc.wantReason)
+			}
+		})
+	}
+}
+
+func TestApprovalFormAsksOnlyForAReason(t *testing.T) {
+	t.Parallel()
+
+	schema := approvalResponseSchema()
+	properties, _ := schema["properties"].(map[string]any)
+	if _, ok := properties["reason"]; !ok || len(properties) != 1 {
+		t.Fatalf("form fields = %v, want reason only", properties)
+	}
+	if _, required := schema["required"]; required {
+		t.Fatalf("form requires %v, want nothing required", schema["required"])
 	}
 }
